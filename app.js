@@ -136,7 +136,7 @@ async function route() {
   if (a === "entries") return showList();
   if (a === "write" || a === "writer") {
     if (!store.write) { location.hash = "#/"; return; }
-    return (await import("./write.js")).open(a, writing);
+    return (await import("./write.js" + new URL(import.meta.url).search)).open(a, writing);      // same fingerprint as this file
   }
   const ym = a === "m" && /^\d{4}-\d{2}$/.test(b || "") ? b.split("-").map(Number) : [now.getFullYear(), now.getMonth() + 1];
   showHome(ym[0], ym[1]);
