@@ -17,7 +17,13 @@ const now = new Date();
 const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 const parse = date => { const [y, m, d] = date.split("-").map(Number); return { y, m, d, wd: WEEKDAYS[new Date(y, m - 1, d).getDay()] }; };
 const longDate = date => { const p = parse(date); return `${p.wd} ${p.d} ${MONTHS[p.m - 1]} ${p.y}`; };
-const isSealed = e => e.date > today;
+// An entry may carry an opening time ("07:00"); without one it opens at the start of its day. Read on the phone's own clock, each time it is asked.
+const stamp = () => { const n = new Date(); return `${n.getFullYear()}-${pad(n.getMonth() + 1)}-${pad(n.getDate())}T${pad(n.getHours())}:${pad(n.getMinutes())}`; };
+const opensAt = e => `${e.date}T${e.time || "00:00"}`;
+const isSealed = e => opensAt(e) > stamp();
+const hour12 = t => { const [h, m] = t.split(":").map(Number); return `${h % 12 || 12}:${pad(m)} ${h < 12 ? "am" : "pm"}`; };
+const atTime = e => e.time ? ` at ${hour12(e.time)}` : "";
+let opening = 0;
 const kindLabel = e => KINDS[e.kind] || "Entry";
 
 /* ===================== Storage: fetch, decrypt, remember the key ===================== */
@@ -88,7 +94,7 @@ function row(e) {
   const p = parse(e.date), sealed = isSealed(e);
   return `<a class="row" href="#/e/${e.id}"><span class="n">${p.d}</span><span class="t">` +
     `<b>${sealed ? "A sealed entry" : esc(e.title)}</b>` +
-    `<span>${sealed ? `Opens ${p.wd} ${p.d} ${MONTHS[p.m - 1]}` : `${kindLabel(e)} · ${p.wd}`}</span></span>` +
+    `<span>${sealed ? `Opens ${p.wd} ${p.d} ${MONTHS[p.m - 1]}${atTime(e)}` : `${kindLabel(e)} · ${p.wd}`}</span></span>` +
     `<span class="go" aria-hidden="true">→</span></a>`;
 }
 const entryCount = n => n === 0 ? "No entries yet" : n === 1 ? "1 entry" : `${n} entries`;
@@ -282,9 +288,13 @@ async function showEntry(id) {
   const link = (e, word) => e ? `<a class="${word.toLowerCase()}" href="#/e/${e.id}">${word}<b>${isSealed(e) ? "A sealed entry" : esc(e.title)}</b></a>` : "";
   const nav = `<div class="enav">${link(older, "Earlier")}${link(newer, "Later")}</div>`;
 
+  clearInterval(opening);
   if (isSealed(meta)) {
     $("entry").innerHTML = back + head("Sealed", "A sealed entry") +
-      `<p class="sealed-note">This one is waiting for its day.<span>It opens on ${longDate(meta.date)}.</span></p>` + nav;
+      `<p class="sealed-note">This one is waiting for its day.<span>It opens on ${longDate(meta.date)}${atTime(meta)}.</span></p>` + nav;
+    // Open it by itself when its moment comes, if she is still on this page.
+    const here = location.hash;
+    opening = setInterval(() => { if (location.hash !== here) return clearInterval(opening); if (!isSealed(meta)) { clearInterval(opening); showEntry(id); } }, 5000);
     return show("entry");
   }
   const e = await store.entry(meta);
