@@ -460,3 +460,8 @@ select.fi { background-image: linear-gradient(45deg, transparent 50%, var(--sub)
   background: var(--accent); color: var(--on-accent); font: 700 104px/1 var(--mincho); letter-spacing: .04em; }
 @media (prefers-reduced-motion: reduce) { .pc, .pc-in { transition: none; } .yes.new, .yes-block { animation: none; } }
 .portrait-row[hidden], .ask-btn[hidden] { display: none; }
+.cta.locked { color: var(--sub); }
+.cta.locked #nextGlyph { opacity: .25; }
+.ask-btn.nudge { animation: nudge .5s ease; border-color: var(--accent); }
+@keyframes nudge { 20% { transform: translateX(-7px); } 40% { transform: translateX(7px); } 60% { transform: translateX(-4px); } 80% { transform: translateX(4px); } }
+@media (prefers-reduced-motion: reduce) { .ask-btn.nudge { animation: none; } }

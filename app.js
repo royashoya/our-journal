@@ -614,6 +614,27 @@ const letter = (() => {
     lay();
   }
 
+  // A question marked "must" holds the page until every answer has been given and the last one has had its moment.
+  let holdUntil = 0;
+  function held() {
+    const p = pages[page], w = p && p.paras.find(x => x.ask && x.ask.must);
+    return !!w && ((asked[page] || 0) < w.ask.answers.length || Date.now() < holdUntil);
+  }
+  function nav() {
+    const lock = held();
+    $("next").classList.toggle("locked", lock);
+    $("next").setAttribute("aria-disabled", lock);
+    $("nextLabel").textContent = lock ? "Tap the question" : page === pages.length - 1 ? "Close letter" : "Continue";
+  }
+  function nudge() {
+    const b = $("askBtn");
+    if (!b || b.hidden) return;
+    $("card").classList.add("now");                 // the question may still be waiting its turn to appear
+    b.scrollIntoView({ block: "center", behavior: reduced ? "auto" : "smooth" });
+    b.classList.remove("nudge"); void b.offsetWidth; b.classList.add("nudge");
+    buzz([12, 40, 12]);
+  }
+
   // A question she taps. Each tap is answered; the last answer takes the whole screen.
   function ask(a) {
     const btn = $("askBtn"), said = $("askSaid"), total = a.answers.length, at = page;
@@ -629,6 +650,7 @@ const letter = (() => {
       pop(x, y, 8, 60);
       if (asked[at] < total) { buzz(20); return draw(); }
       buzz([20, 60, 20, 60, 60]); hearts(30, true);
+      if (a.must) { const mine = run; holdUntil = Date.now() + (reduced ? 0 : 2050); setTimeout(() => { if (mine === run && at === page) nav(); }, reduced ? 0 : 2100); }
       if (!reduced) {
         const a0 = appBox(), f = document.createElement("div");
         f.className = "yesfill"; f.textContent = a.answers[total - 1];
@@ -672,8 +694,8 @@ const letter = (() => {
     $("count").textContent = `${page + 1} of ${pages.length}`;
     $("back").disabled = page === 0;
     const last = page === pages.length - 1;
-    $("nextLabel").textContent = last ? "Close letter" : "Continue";
     $("nextGlyph").innerHTML = last ? `<svg viewBox="0 0 24 24">${HEART}</svg>` : "→";
+    nav();
     window.scrollTo(0, 0);
     if (p.hearts) endTimer = setTimeout(() => { hearts(30, true); buzz([15, 70, 15, 70, 30]); }, reduced ? 0 : t.v - 900);
     for (const w of p.paras) { if (w.photos) deck(w.photos); if (w.ask) ask(w.ask); }
@@ -689,6 +711,7 @@ const letter = (() => {
   async function go(d) {
     const n = page + d;
     if (n < 0 || turning) return;
+    if (d > 0 && held()) return nudge();
     if (n >= pages.length) return close();
     turning = true;
     const card = $("card"), glyph = $("nextGlyph"), mine = run;
@@ -806,7 +829,7 @@ const letter = (() => {
     icons: Object.keys(ICONS),
     show(e, meta) {
       active = true; run++;
-      pages = e.pages; page = 0; turning = false; asked = {};
+      pages = e.pages; page = 0; turning = false; asked = {}; holdUntil = 0;
       $("coverEyebrow").textContent = e.summary || "A private letter";
       $("coverTitle").textContent = e.title;
       $("coverBack").href = meta.back || `#/m/${meta.date.slice(0, 7)}`;      // a writer's preview goes back to publishing
