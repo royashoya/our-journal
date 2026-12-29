@@ -505,7 +505,143 @@ const letter = (() => {
     infinity: P("M7 8.5a3.5 3.5 0 1 0 0 7c2 0 3.5-1.7 5-3.5s3-3.5 5-3.5a3.5 3.5 0 1 1 0 7c-2 0-3.5-1.7-5-3.5S9 8.5 7 8.5z")
   };
   const EASE = "cubic-bezier(.6,0,.2,1)";
-  let pages = [], page = 0, turning = false, active = false, endTimer, trickle, run = 0;
+  let pages = [], page = 0, turning = false, active = false, endTimer, trickle, run = 0, asked = {};
+  const TILT = [-2.5, 1.8, -1.2, 3, -3.2, 2.2, -1.8, 1.2, 2.8];
+
+  // Between a page's paragraphs: names shown one at a time, a stack of photos, or a question to tap.
+  function widget(w, t) {
+    const at = `style="animation-delay:${t.v}ms"`;
+    if (w.names) {
+      const h = `<div class="names">${w.names.map((n, i) => `<span class="rv" style="animation-delay:${t.v + i * 700}ms">${esc(n)}</span>`).join("")}</div>`;
+      t.v += w.names.length * 700 + 300;
+      return h;
+    }
+    if (w.photos) {
+      t.v += 900;
+      return `<div class="deck-wrap rv" ${at}><div class="deck" id="deck"></div>` +
+        `<div class="deck-nav"><button type="button" id="deckPrev" aria-label="Previous photo">‹</button><span id="deckCount" aria-live="polite"></span>` +
+        `<button type="button" id="deckNext" aria-label="Next photo">→</button></div>` +
+        `<p class="deck-hint">Swipe a photo aside. Tap it to turn it over.</p></div>`;
+    }
+    if (w.ask) {
+      t.v += 900;
+      return `<div class="ask rv" ${at}><div class="ask-said" id="askSaid" aria-live="polite"></div>` +
+        `<button class="ask-btn" id="askBtn" type="button"><span>${esc(w.ask.question)}</span><span id="askCount"></span></button></div>`;
+    }
+    return "";
+  }
+
+  // The photos: a loose stack. The top one is dragged aside to reach the next, and tapped to read its back.
+  function deck(photos) {
+    const box = $("deck"), n = photos.length, order = photos.map((_, i) => i), mine = run, at = page;
+    const cards = photos.map((ph, i) => {
+      const c = document.createElement("div"), wide = ph.w >= ph.h;
+      c.className = "pc";
+      c.style.cssText = `--r:${TILT[i % TILT.length]}deg;width:${wide ? 100 : 74}%;aspect-ratio:${ph.w}/${ph.h}`;
+      c.innerHTML = `<div class="pc-in"><div class="pc-front"></div><div class="pc-back"><span class="pc-no" aria-hidden="true">${pad(i + 1)}</span><p>${esc(ph.caption || "")}</p></div></div>`;
+      store.url(ph).then(url => {
+        if (mine !== run || at !== page) return;
+        const img = new Image(); img.alt = ph.caption || ""; img.draggable = false; img.src = url;
+        c.querySelector(".pc-front").appendChild(img);
+      }).catch(() => {});
+      box.appendChild(c);
+      return c;
+    });
+    const top = () => cards[order[0]];
+    function lay() {
+      order.forEach((i, k) => {
+        const c = cards[i];
+        c.style.zIndex = n - k;
+        c.classList.toggle("top", k === 0); c.classList.toggle("deep", k > 3);
+        if (k === 0) { c.tabIndex = 0; c.setAttribute("role", "button"); c.setAttribute("aria-label", `Photo ${i + 1} of ${n}. Turn it over to read its story.`); }
+        else { c.removeAttribute("tabindex"); c.removeAttribute("role"); c.removeAttribute("aria-label"); }
+      });
+      $("deckCount").textContent = `${order[0] + 1} of ${n}`;
+      // The stack is as tall as the tallest of the few photos showing, so nothing is cropped and little is left empty.
+      box.style.height = Math.max(...order.slice(0, 4).map(i => cards[i].offsetHeight)) + 30 + "px";
+    }
+    const rest = c => { c.classList.remove("drag", "gone"); c.style.removeProperty("--x"); c.style.removeProperty("--dr"); };
+    let busy = false;
+    async function next(dir = -1) {
+      if (busy || n < 2) return;
+      busy = true;
+      const c = top();
+      c.classList.remove("drag"); c.classList.add("gone");
+      c.style.setProperty("--x", dir * (box.clientWidth + 90) + "px"); c.style.setProperty("--dr", dir * 16 + "deg");
+      await wait(280);
+      order.push(order.shift()); c.classList.remove("flip");
+      c.classList.add("drag"); rest(c); lay();               // back under the stack, without sliding there
+      busy = false; buzz(8);
+    }
+    async function prev() {
+      if (busy || n < 2) return;
+      busy = true;
+      top().classList.remove("flip");
+      order.unshift(order.pop());
+      const c = top();
+      c.classList.add("drag", "gone"); c.style.setProperty("--x", -(box.clientWidth + 90) + "px"); c.style.setProperty("--dr", "-16deg");
+      lay(); void c.offsetWidth; rest(c);
+      await wait(280);
+      busy = false; buzz(8);
+    }
+    const flip = () => { top().classList.toggle("flip"); buzz(10); };
+    let drag = null;
+    box.addEventListener("pointerdown", e => {
+      if (busy || !e.target.closest(".pc.top")) return;
+      drag = { x: e.clientX, id: e.pointerId, moved: false };
+      try { box.setPointerCapture(e.pointerId); } catch (x) {}
+    });
+    box.addEventListener("pointermove", e => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const dx = e.clientX - drag.x, c = top();
+      if (!drag.moved && Math.abs(dx) < 8) return;
+      drag.moved = true; c.classList.add("drag");
+      c.style.setProperty("--x", dx + "px"); c.style.setProperty("--dr", dx / 18 + "deg");
+    });
+    const done = e => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const dx = e.clientX - drag.x, moved = drag.moved;
+      drag = null;
+      if (e.type === "pointercancel") return rest(top());
+      if (!moved) return flip();
+      if (Math.abs(dx) > 70) next(dx < 0 ? -1 : 1); else rest(top());
+    };
+    box.addEventListener("pointerup", done);
+    box.addEventListener("pointercancel", done);
+    box.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); flip(); } });
+    $("deckNext").onclick = () => next(-1);
+    $("deckPrev").onclick = prev;
+    lay();
+  }
+
+  // A question she taps. Each tap is answered; the last answer takes the whole screen.
+  function ask(a) {
+    const btn = $("askBtn"), said = $("askSaid"), total = a.answers.length, at = page;
+    const draw = () => {
+      const k = asked[at] || 0;
+      $("askCount").textContent = `${k} of ${total}`;
+      if (k >= total) { said.innerHTML = `<span class="yes-block">${esc(a.answers[total - 1])}</span>`; btn.hidden = true; return; }
+      said.innerHTML = a.answers.slice(0, k).map((ans, i) => `<span class="yes${i === k - 1 ? " new" : ""}" style="--s:${i}">${esc(ans)}</span>`).join("");
+    };
+    btn.onclick = () => {
+      const r = btn.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+      asked[at] = (asked[at] || 0) + 1;
+      pop(x, y, 8, 60);
+      if (asked[at] < total) { buzz(20); return draw(); }
+      buzz([20, 60, 20, 60, 60]); hearts(30, true);
+      if (!reduced) {
+        const a0 = appBox(), f = document.createElement("div");
+        f.className = "yesfill"; f.textContent = a.answers[total - 1];
+        Object.assign(f.style, { left: a0.left + "px", width: a0.width + "px" });
+        document.body.appendChild(f);
+        const at0 = `${x - a0.left}px ${y}px`;
+        f.animate([{ clipPath: `circle(0 at ${at0})` }, { clipPath: `circle(150% at ${at0})` }], { duration: 520, easing: EASE, fill: "both" })
+          .finished.then(() => wait(1100)).then(() => f.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 450, fill: "both" }).finished).then(() => f.remove());
+      }
+      draw();
+    };
+    draw();
+  }
 
   function render(dir = 1) {
     const p = pages[page], card = $("card"), t = { v: 350 };
@@ -514,6 +650,7 @@ const letter = (() => {
     if (p.icon && ICONS[p.icon]) html += `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICONS[p.icon]}</svg>`;
     if (p.title) { html += `<h2>${words(p.title, t, 120)}</h2>`; t.v += 250; }
     p.paras.forEach((para, k) => {
+      if (!Array.isArray(para)) { html += widget(para, t); return; }
       if (p.lines) t.v = 500 + k * 1700;          // each line alone, on the icon's beat
       html += "<p>" + para.map(s => { const h = words(s, t, p.lines ? 130 : 95); t.v += p.lines ? 0 : 320; return h; }).join(" ") + "</p>";
       t.v += 380;
@@ -539,6 +676,7 @@ const letter = (() => {
     $("nextGlyph").innerHTML = last ? `<svg viewBox="0 0 24 24">${HEART}</svg>` : "→";
     window.scrollTo(0, 0);
     if (p.hearts) endTimer = setTimeout(() => { hearts(30, true); buzz([15, 70, 15, 70, 30]); }, reduced ? 0 : t.v - 900);
+    for (const w of p.paras) { if (w.photos) deck(w.photos); if (w.ask) ask(w.ask); }
     const kiss = $("kiss");
     if (kiss) kiss.onclick = () => {
       const r = kiss.getBoundingClientRect();
@@ -656,7 +794,7 @@ const letter = (() => {
     if (e.key === "ArrowLeft") go(-1);
   });
   let sx = null, sy = 0;
-  $("card").addEventListener("touchstart", e => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
+  $("card").addEventListener("touchstart", e => { if (e.target.closest(".deck")) { sx = null; return; } sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
   $("card").addEventListener("touchend", e => {
     if (sx === null) return;
     const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
@@ -668,7 +806,7 @@ const letter = (() => {
     icons: Object.keys(ICONS),
     show(e, meta) {
       active = true; run++;
-      pages = e.pages; page = 0; turning = false;
+      pages = e.pages; page = 0; turning = false; asked = {};
       $("coverEyebrow").textContent = e.summary || "A private letter";
       $("coverTitle").textContent = e.title;
       $("coverBack").href = meta.back || `#/m/${meta.date.slice(0, 7)}`;      // a writer's preview goes back to publishing
@@ -690,7 +828,7 @@ const letter = (() => {
       active = false; run++;
       clearTimeout(endTimer); clearInterval(trickle);
       music.stop(); $("video").pause(); fullScreen(false);
-      document.querySelectorAll(".grow").forEach(g => g.remove());
+      document.querySelectorAll(".grow, .yesfill").forEach(g => g.remove());
       $("hearts").innerHTML = "";
       $("env").classList.remove("opening");
     }
