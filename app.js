@@ -30,7 +30,7 @@ const kindLabel = e => KINDS[e.kind] || "Entry";
 /* ===================== Storage: fetch, decrypt, remember the key ===================== */
 const store = (() => {
   const KEY = "journal.key.v1";
-  let meta, key, index, api = "", asked = 0;
+  let meta, key, index, api = "", write = "", asked = 0;
   const cache = new Map();
   const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
   const toB64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
@@ -56,7 +56,7 @@ const store = (() => {
       e.sealed ? e : { ...e, ...JSON.parse(text(await unseal(b64(e.meta).buffer))) })) };
   }
   async function useKey(raw) {
-    key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
+    key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
     if (api) await unseal(b64(meta.check).buffer);      // fails here on a wrong passcode
     await load();                                       // and without the gatekeeper, here
   }
@@ -69,10 +69,24 @@ const store = (() => {
   return {
     async init() {
       // config.json names the gatekeeper. Without one, the entries are the files served beside the pages.
-      try { api = ((await (await fetch("config.json", { cache: "no-cache" })).json()).api || "").replace(/\/$/, ""); } catch (e) {}
+      try {
+        const cfg = await (await fetch("config.json", { cache: "no-cache" })).json();
+        api = (cfg.api || "").replace(/\/$/, ""); write = (cfg.write || "").replace(/\/$/, "");
+      } catch (e) {}
       meta = api ? await ask("/meta") : await (await fetch("data/meta.json", { cache: "no-cache" })).json();
     },
     get remote() { return !!api; },
+    get write() { return api ? write : ""; },          // where the writer's side lives, if there is one
+    refresh: () => load(),
+    // Locks bytes the way the reader unlocks them: 12 bytes of iv, then the rest.
+    async seal(bytes) {
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const data = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, bytes));
+      const out = new Uint8Array(12 + data.length); out.set(iv); out.set(data, 12);
+      return out;
+    },
+    // For a preview: bytes that are still only on this phone, under the name they will have.
+    hold(name, bytes) { cache.delete("url:" + name); cache.set(name, Promise.resolve(bytes)); },
     // Ask the gatekeeper again once a sealed entry's moment has come, at most every 15 seconds.
     async due() {
       if (!api || Date.now() - asked < 15000 || !index.entries.some(e => e.sealed && e.opens <= Date.now())) return false;
@@ -98,12 +112,16 @@ const store = (() => {
 })();
 
 /* ===================== Screens and routing ===================== */
-const SCREENS = ["gate", "home", "list", "entry", "cover", "letter"];
+const SCREENS = ["gate", "home", "list", "entry", "cover", "letter", "write"];
+const WRITER = "journal.writer.v1";
+const writerToken = () => { try { return localStorage.getItem(WRITER) || ""; } catch (e) { return ""; } };
 function show(id) {
   for (const s of SCREENS) $(s).hidden = s !== id;
   const el = $(id);
   el.classList.remove("out", "lift", "in"); void el.offsetWidth; el.classList.add("in");
-  $("tabs").hidden = !(id === "home" || id === "list");
+  $("tabs").hidden = !(id === "home" || id === "list" || id === "write");
+  $("tabWrite").hidden = !(store.write && writerToken());
+  $("tabWrite").classList.toggle("on", id === "write");
   $("tabHome").classList.toggle("on", id === "home");
   $("tabList").classList.toggle("on", id === "list");
   window.scrollTo(0, 0);
@@ -116,6 +134,10 @@ async function route() {
   const [a, b] = location.hash.replace(/^#\/?/, "").split("/");
   if (a === "e" && b) return showEntry(b);
   if (a === "entries") return showList();
+  if (a === "write" || a === "writer") {
+    if (!store.write) { location.hash = "#/"; return; }
+    return (await import("./write.js")).open(a, writing);
+  }
   const ym = a === "m" && /^\d{4}-\d{2}$/.test(b || "") ? b.split("-").map(Number) : [now.getFullYear(), now.getMonth() + 1];
   showHome(ym[0], ym[1]);
 }
@@ -202,9 +224,13 @@ function showList() {
         <p class="empty">To keep the journal on this phone, open the browser's Share menu and choose Add to Home Screen.</p>
         <button class="act" id="lock" type="button"><span>Lock this phone</span><span aria-hidden="true">→</span></button>
         <p class="empty">Locking asks for the passcode again next time.</p>
+        ${!store.write ? "" : writerToken()
+          ? `<button class="act" id="writerOut" type="button"><span>Sign out as writer</span><span aria-hidden="true">→</span></button>`
+          : `<a class="act" href="#/writer"><span>Writer sign-in</span><span aria-hidden="true">→</span></a>`}
       </div>
     </div>`;
   $("lock").onclick = () => store.lock();
+  if ($("writerOut")) $("writerOut").onclick = () => { try { localStorage.removeItem(WRITER); } catch (e) {} showList(); };
   show("list");
 }
 
@@ -227,7 +253,7 @@ function blockHTML(b, i) {
     case "heading": return `<div class="blk heading"><h2>${words(b.text, t, 90)}</h2></div>`;
     case "quote": return `<div class="blk quote"><blockquote>${words(b.text, t, 65)}</blockquote>${b.ref ? `<cite>${esc(b.ref)}</cite>` : ""}</div>`;
     case "sign": return `<div class="blk sign">${esc(b.text)}</div>`;
-    case "photo": case "video": return `<div class="blk media" data-i="${i}">${waiting("Unwrapping…")}${cap}</div>`;
+    case "photo": case "photos": case "video": return `<div class="blk media" data-i="${i}">${waiting("Unwrapping…")}${cap}</div>`;
     case "audio": return `<div class="blk" data-i="${i}">${waiting("Unwrapping…")}</div>`;
     case "pdf": return `<div class="blk pdf" data-i="${i}">${waiting("Opening the pages…")}</div>`;
     case "html": return `<div class="blk html" data-i="${i}">${waiting("Opening the page…")}</div>`;
@@ -253,6 +279,13 @@ async function fill(el, b, title) {
       const img = new Image(); img.alt = b.caption || ""; img.src = await store.url(b);
       await img.decode().catch(() => {});
       box.replaceWith(img);
+    } else if (b.type === "photos") {
+      const wrap = document.createElement("div"), n = b.items.length;
+      wrap.innerHTML = `<div class="shots"></div><p class="cap">1 of ${n}</p>`;
+      const shots = wrap.firstChild, count = wrap.lastChild;
+      for (const item of b.items) { const img = new Image(); img.alt = ""; img.src = await store.url(item); shots.appendChild(img); }
+      shots.onscroll = () => count.textContent = `${Math.min(n, Math.round(shots.scrollLeft / shots.clientWidth) + 1)} of ${n}`;
+      box.replaceWith(wrap);
     } else if (b.type === "video") {
       const v = document.createElement("video");
       v.playsInline = true; v.preload = "metadata"; v.src = await store.url(b);
@@ -335,8 +368,12 @@ async function showEntry(id) {
   const e = await store.entry(meta);
   if (e.pages) return letter.show(e, meta);
 
-  $("entry").innerHTML = back + head(kindLabel(meta), esc(e.title)) +
-    `<div class="blocks">${e.blocks.map(blockHTML).join("")}</div>` + nav;
+  draw(back + head(kindLabel(meta), esc(e.title)), e, nav);
+}
+
+// One entry on the page: whatever goes above it, its blocks, whatever goes below.
+function draw(top, e, bottom) {
+  $("entry").innerHTML = top + `<div class="blocks">${e.blocks.map(blockHTML).join("")}</div>` + bottom;
   show("entry");
   const blocks = [...$("entry").querySelectorAll(".blk")];
   if ("IntersectionObserver" in window) {
@@ -346,6 +383,19 @@ async function showEntry(id) {
   } else blocks.forEach(b => b.classList.add("seen"));
   for (const el of blocks) if (el.dataset.i) fill(el, e.blocks[+el.dataset.i], e.title);
 }
+
+// The writer's preview: the same page the reader will get, with Edit above and Publish below.
+function preview(meta, e, { back, go, note }) {
+  leaving.forEach(stop => stop()); leaving = [];
+  const p = parse(meta.date);
+  draw(`<div class="ebar"><button class="backrow" id="pvBack" type="button"><b aria-hidden="true">‹</b>Edit</button></div>` +
+       `<div class="ehead"><div class="ghost-day" aria-hidden="true">${pad(p.d)}</div><p class="eyebrow">${kindLabel(meta)}</p>` +
+       `<p class="date">${longDate(meta.date)}</p><h1>${esc(e.title)}</h1></div>`, e,
+       `<div class="pv"><p class="empty" id="pvNote">${esc(note)}</p><div class="prog" id="pvProg" hidden><i></i></div>` +
+       `<button class="cta" id="pvGo" type="button"><span id="pvLabel">Publish</span><span aria-hidden="true">→</span></button></div>`);
+  $("pvBack").onclick = back; $("pvGo").onclick = go;
+}
+const writing = { store, $, show, esc, pad, parse, longDate, atTime, preview, WRITER, token: writerToken };
 
 /* ===================== Hearts ===================== */
 const HEART = '<use href="#heart"/>';
@@ -679,7 +729,7 @@ $("code").addEventListener("input", e => e.target.classList.toggle("has", !!e.ta
 
 /* ===================== Start ===================== */
 document.querySelector(".app").addEventListener("pointerdown", e => {
-  if ($("gate").hidden && !e.target.closest("button, a, iframe, video, canvas")) pop(e.clientX, e.clientY);
+  if ($("gate").hidden && !e.target.closest("button, a, iframe, video, canvas, form")) pop(e.clientX, e.clientY);
 });
 document.addEventListener("visibilitychange", () => music.hidden(document.hidden));
 window.addEventListener("hashchange", () => { leaving.forEach(stop => stop()); leaving = []; if ($("gate").hidden) route(); });

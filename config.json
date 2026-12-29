@@ -1,1 +1,2 @@
-{ "api": "https://qzaue3atezh4c4qg3swflkzira0vphuv.lambda-url.af-south-1.on.aws" }
+{ "api": "https://qzaue3atezh4c4qg3swflkzira0vphuv.lambda-url.af-south-1.on.aws",
+  "write": "https://ytmx6quw3xknq37pjs5u6apnly0wueha.lambda-url.af-south-1.on.aws" }
