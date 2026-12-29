@@ -2,7 +2,7 @@
 // never downloads it. Everything is locked on this phone before it leaves:
 // the storage is sent locked files, a date and a time, and nothing readable.
 
-const MAX_BYTES = 150 * 1024 * 1024, BIG = 40 * 1024 * 1024, MAX_PHOTOS = 12;
+export const MAX_BYTES = 150 * 1024 * 1024, BIG = 40 * 1024 * 1024, MAX_PHOTOS = 12;
 const ZONE = "+03:00";          // opening times are East Africa Time
 let c;                          // what app.js lends: store, $, show, preview …
 let draft = blank();
@@ -10,18 +10,40 @@ let draft = blank();
 function blank() {
   return { id: hex(8), date: new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10), time: "", title: "", words: "", files: [] };
 }
-function hex(n) { return [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toString(16).padStart(2, "0")).join(""); }
+export function hex(n) { return [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toString(16).padStart(2, "0")).join(""); }
 const b64 = bytes => { let s = ""; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(s); };
-const size = n => n < 1048576 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(n < 10485760 ? 1 : 0)} MB`;
+export const size = n => n < 1048576 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(n < 10485760 ? 1 : 0)} MB`;
 const opens = d => Date.parse(`${d.date}T${d.time || "00:00"}:00${ZONE}`);
-const whenLine = (d, done) => !d.date ? "" : opens(d) > Date.now()
+export const whenLine = (d, done) => !d.date ? "" : opens(d) > Date.now()
   ? `Sealed until ${c.longDate(d.date)}${c.atTime(d)}, East Africa Time.`
   : done ? "Ciku can open it now." : "Ciku can open it as soon as it is published.";
 
-export function open(which, ctx) {
+export async function open(which, ctx, sub) {
   c = ctx;
   if (which === "writer" || !c.token()) return signIn();
-  form();
+  if (sub === "upload") return form();
+  if (sub === "new" || sub === "ready" || sub === "letter") return (await composer()).open(sub);
+  home();
+}
+// The written-entry editor is its own file, fetched only when it is wanted.
+const composer = async () => { const m = await import("./compose.js" + new URL(import.meta.url).search); m.use(c, { publish, previewUI, photo, hex, size, whenLine, MAX_BYTES }); return m; };
+
+/* ---------- Where writing starts ---------- */
+async function home() {
+  const draft = await (await composer()).saved();
+  c.$("write").innerHTML = `
+    <div class="page-head">
+      <p class="eyebrow">Roy &amp; Ciku</p>
+      <h1>Write</h1>
+      <p class="status">This tab shows on this phone only.</p>
+    </div>
+    <div class="gs"><div class="gutter-label" aria-hidden="true">New</div><div class="col">
+      <a class="act" href="#/write/new"><span>${draft ? "Continue your draft" : "Write an entry"}</span><span aria-hidden="true">→</span></a>
+      <p class="empty">${draft ? `“${c.esc(draft.title.trim() || "Untitled")}” is saved on this phone, unpublished.` : "A letter, a moment, a note, a prayer, gratitude or a memory, in your own words."}</p>
+      <a class="act" href="#/write/upload"><span>Upload finished content</span><span aria-hidden="true">→</span></a>
+      <p class="empty">A finished video, photos, a recording, a PDF or a page.</p>
+    </div></div>`;
+  c.show("write");
 }
 
 /* ---------- Talking to the writer's side ---------- */
@@ -74,7 +96,7 @@ function signIn() {
       localStorage.setItem(c.WRITER, b64(new Uint8Array(bits)));
       await call("/check");
       c.$("wPass").value = "";
-      if (location.hash === "#/write") form(); else location.hash = "#/write";
+      if (location.hash === "#/write") home(); else location.hash = "#/write";
     } catch (e) {
       try { localStorage.removeItem(c.WRITER); } catch (x) {}
       msg.className = "gate-msg bad";
@@ -179,7 +201,7 @@ function form() {
 
 /* ---------- From chosen files to an entry ---------- */
 // Photos are redrawn smaller, which also leaves behind where and when they were taken.
-async function photo(file) {
+export async function photo(file) {
   if (file.type === "image/gif") return { bytes: await file.arrayBuffer(), mime: "image/gif" };
   const bmp = await createImageBitmap(file, { imageOrientation: "from-image" }).catch(() => null);
   if (!bmp) throw new Error("photo");
@@ -215,13 +237,16 @@ async function prepare() {
 function show(ready) {
   const { entry } = ready;
   c.preview({ date: entry.date, time: entry.time, kind: entry.kind }, entry,
-    { back: form, go: () => publish(ready), note: "This is how Ciku will see it. " + whenLine(draft) });
+    { back: form, go: () => publish(ready, draft.id, previewUI(), () => { draft = blank(); return { label: "Upload another", go: form }; }),
+      note: "This is how Ciku will see it. " + whenLine(draft) });
 }
-async function publish({ entry, parts }) {
-  const $ = c.$, btn = $("pvGo"), note = $("pvNote"), bar = $("pvProg");
+// The controls publishing drives: on the preview page, or wherever else it is started from.
+export const previewUI = () => ({ go: c.$("pvGo"), back: c.$("pvBack"), label: c.$("pvLabel"), note: c.$("pvNote"), bar: c.$("pvProg") });
+export async function publish({ entry, parts }, id, ui, after) {
+  const btn = ui.go, note = ui.note, bar = ui.bar;
   if (btn.disabled) return;
   const say = (text, bad) => { note.className = "empty" + (bad ? " bad" : ""); note.textContent = text; };
-  btn.disabled = true; $("pvBack").disabled = true; $("pvLabel").textContent = "Publishing…";
+  btn.disabled = true; ui.back.disabled = true; ui.label.textContent = "Publishing…";
   bar.hidden = false; bar.firstChild.style.transform = "scaleX(0)";
   try {
     say("Locking it on this phone…");
@@ -241,18 +266,17 @@ async function publish({ entry, parts }) {
       done += f.bytes.length;
     }
     say("Adding it to the journal…");
-    await call("/entry", { id: draft.id, date: entry.date, ...(entry.time ? { time: entry.time } : {}), meta, file: page.name, media: locked.map(f => f.name) });
+    await call("/entry", { id, date: entry.date, ...(entry.time ? { time: entry.time } : {}), meta, file: page.name, media: locked.map(f => f.name) });
     await c.store.refresh().catch(() => {});
-    published(draft.id, entry);
+    published(id, entry, await after());
   } catch (e) {
-    bar.hidden = true; btn.disabled = false; $("pvBack").disabled = false; $("pvLabel").textContent = "Publish";
+    bar.hidden = true; btn.disabled = false; ui.back.disabled = false; ui.label.textContent = "Publish";
     if (e.message === "writer") { say("You have been signed out as the writer. Sign in again, then publish.", true); return; }
     say("It did not go through, and nothing was added to the journal. Check the connection and publish again.", true);
   }
 }
-function published(id, entry) {
-  const link = location.origin + location.pathname + "#/e/" + id, when = whenLine(draft, true);
-  draft = blank();
+function published(id, entry, again) {
+  const link = location.origin + location.pathname + "#/e/" + id, when = whenLine(entry, true);
   c.$("write").innerHTML = `
     <div class="page-head">
       <p class="eyebrow">Write</p>
@@ -263,8 +287,8 @@ function published(id, entry) {
       <p class="empty">${c.esc(when)}</p>
       <a class="act" href="https://wa.me/?text=${encodeURIComponent(link)}" target="_blank" rel="noopener"><span>Share on WhatsApp</span><span aria-hidden="true">↗</span></a>
       <a class="act" href="#/e/${id}"><span>Open the entry</span><span aria-hidden="true">→</span></a>
-      <button class="act" id="wAgain" type="button"><span>Upload another</span><span aria-hidden="true">→</span></button>
+      <button class="act" id="wAgain" type="button"><span>${again.label}</span><span aria-hidden="true">→</span></button>
     </div></div>`;
   c.show("write");
-  c.$("wAgain").onclick = form;
+  c.$("wAgain").onclick = again.go;
 }

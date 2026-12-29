@@ -136,7 +136,7 @@ async function route() {
   if (a === "entries") return showList();
   if (a === "write" || a === "writer") {
     if (!store.write) { location.hash = "#/"; return; }
-    return (await import("./write.js" + new URL(import.meta.url).search)).open(a, writing);      // same fingerprint as this file
+    return (await import("./write.js" + new URL(import.meta.url).search)).open(a, writing, b);      // same fingerprint as this file
   }
   const ym = a === "m" && /^\d{4}-\d{2}$/.test(b || "") ? b.split("-").map(Number) : [now.getFullYear(), now.getMonth() + 1];
   showHome(ym[0], ym[1]);
@@ -395,7 +395,7 @@ function preview(meta, e, { back, go, note }) {
        `<button class="cta" id="pvGo" type="button"><span id="pvLabel">Publish</span><span aria-hidden="true">→</span></button></div>`);
   $("pvBack").onclick = back; $("pvGo").onclick = go;
 }
-const writing = { store, $, show, esc, pad, parse, longDate, atTime, preview, WRITER, token: writerToken };
+
 
 /* ===================== Hearts ===================== */
 const HEART = '<use href="#heart"/>';
@@ -665,13 +665,14 @@ const letter = (() => {
   }, { passive: true });
 
   return {
+    icons: Object.keys(ICONS),
     show(e, meta) {
       active = true; run++;
       pages = e.pages; page = 0; turning = false;
       $("coverEyebrow").textContent = e.summary || "A private letter";
       $("coverTitle").textContent = e.title;
-      $("coverBack").href = `#/m/${meta.date.slice(0, 7)}`;
-      $("coverBack").lastChild.textContent = MONTHS[parse(meta.date).m - 1];
+      $("coverBack").href = meta.back || `#/m/${meta.date.slice(0, 7)}`;      // a writer's preview goes back to publishing
+      $("coverBack").lastChild.textContent = meta.backLabel || MONTHS[parse(meta.date).m - 1];
       $("env").classList.remove("opening");
       $("open").disabled = false;
       $("ticks").innerHTML = pages.map(() => "<i></i>").join("");
@@ -726,6 +727,8 @@ $("gateForm").addEventListener("submit", async e => {
   }
 });
 $("code").addEventListener("input", e => e.target.classList.toggle("has", !!e.target.value));
+
+const writing = { store, $, show, esc, pad, parse, longDate, atTime, preview, letter, WRITER, token: writerToken };
 
 /* ===================== Start ===================== */
 document.querySelector(".app").addEventListener("pointerdown", e => {
