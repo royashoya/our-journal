@@ -20,7 +20,8 @@ const longDate = date => { const p = parse(date); return `${p.wd} ${p.d} ${MONTH
 // An entry may carry an opening time ("07:00"); without one it opens at the start of its day. Read on the phone's own clock, each time it is asked.
 const stamp = () => { const n = new Date(); return `${n.getFullYear()}-${pad(n.getMonth() + 1)}-${pad(n.getDate())}T${pad(n.getHours())}:${pad(n.getMinutes())}`; };
 const opensAt = e => `${e.date}T${e.time || "00:00"}`;
-const isSealed = e => opensAt(e) > stamp();
+// With the gatekeeper, it says what is sealed and the phone's clock has no say.
+const isSealed = e => store.remote ? !!e.sealed : opensAt(e) > stamp();
 const hour12 = t => { const [h, m] = t.split(":").map(Number); return `${h % 12 || 12}:${pad(m)} ${h < 12 ? "am" : "pm"}`; };
 const atTime = e => e.time ? ` at ${hour12(e.time)}` : "";
 let opening = 0;
@@ -29,26 +30,54 @@ const kindLabel = e => KINDS[e.kind] || "Entry";
 /* ===================== Storage: fetch, decrypt, remember the key ===================== */
 const store = (() => {
   const KEY = "journal.key.v1";
-  let meta, key, index;
+  let meta, key, index, api = "", asked = 0;
   const cache = new Map();
   const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
   const toB64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
   const text = buf => new TextDecoder().decode(buf);
 
+  const unseal = buf => crypto.subtle.decrypt({ name: "AES-GCM", iv: buf.slice(0, 12) }, key, buf.slice(12));
+  const ask = async path => {
+    const r = await fetch(api + path, { cache: "no-store" });
+    if (!r.ok) throw new Error("missing " + path);
+    return r.json();
+  };
   async function open(name) {
-    const r = await fetch("data/" + name);
+    // The gatekeeper answers with a short-lived link to the locked file, or refuses.
+    const r = await fetch(api ? (await ask("/file/" + name)).url : "data/" + name);
     if (!r.ok) throw new Error("missing " + name);
-    const buf = await r.arrayBuffer();
-    return crypto.subtle.decrypt({ name: "AES-GCM", iv: buf.slice(0, 12) }, key, buf.slice(12));
+    return unseal(await r.arrayBuffer());
+  }
+  async function load() {
+    if (!api) { index = JSON.parse(text(await open("index.sealed?b=" + meta.build))); return; }
+    asked = Date.now();
+    const got = await ask("/index");
+    index = { entries: await Promise.all(got.entries.map(async e =>
+      e.sealed ? e : { ...e, ...JSON.parse(text(await unseal(b64(e.meta).buffer))) })) };
   }
   async function useKey(raw) {
     key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
-    index = JSON.parse(text(await open("index.sealed?b=" + meta.build)));   // fails here on a wrong passcode
+    if (api) await unseal(b64(meta.check).buffer);      // fails here on a wrong passcode
+    await load();                                       // and without the gatekeeper, here
   }
-  const once = (name, make) => { if (!cache.has(name)) cache.set(name, make()); return cache.get(name); };
+  // A fetch that failed is forgotten, so the next visit tries again instead of staying blank.
+  const once = (name, make) => {
+    if (!cache.has(name)) { const p = make(); cache.set(name, p); p.catch(() => cache.delete(name)); }
+    return cache.get(name);
+  };
 
   return {
-    async init() { meta = await (await fetch("data/meta.json", { cache: "no-cache" })).json(); },
+    async init() {
+      // config.json names the gatekeeper. Without one, the entries are the files served beside the pages.
+      try { api = ((await (await fetch("config.json", { cache: "no-cache" })).json()).api || "").replace(/\/$/, ""); } catch (e) {}
+      meta = api ? await ask("/meta") : await (await fetch("data/meta.json", { cache: "no-cache" })).json();
+    },
+    get remote() { return !!api; },
+    // Ask the gatekeeper again once a sealed entry's moment has come, at most every 15 seconds.
+    async due() {
+      if (!api || Date.now() - asked < 15000 || !index.entries.some(e => e.sealed && e.opens <= Date.now())) return false;
+      try { await load(); return true; } catch (e) { return false; }
+    },
     async resume() {
       try { const saved = localStorage.getItem(KEY); if (!saved) return false; await useKey(b64(saved)); return true; }
       catch (e) { return false; }
@@ -80,7 +109,8 @@ function show(id) {
   window.scrollTo(0, 0);
 }
 
-function route() {
+async function route() {
+  await store.due();
   letter.leave();
   document.body.style.overflow = "";
   const [a, b] = location.hash.replace(/^#\/?/, "").split("/");
@@ -294,7 +324,12 @@ async function showEntry(id) {
       `<p class="sealed-note">This one is waiting for its day.<span>It opens on ${longDate(meta.date)}${atTime(meta)}.</span></p>` + nav;
     // Open it by itself when its moment comes, if she is still on this page.
     const here = location.hash;
-    opening = setInterval(() => { if (location.hash !== here) return clearInterval(opening); if (!isSealed(meta)) { clearInterval(opening); showEntry(id); } }, 5000);
+    opening = setInterval(async () => {
+      if (location.hash !== here) return clearInterval(opening);
+      await store.due();
+      const fresh = store.find(id);
+      if (fresh && !isSealed(fresh)) { clearInterval(opening); showEntry(id); }
+    }, 5000);
     return show("entry");
   }
   const e = await store.entry(meta);
