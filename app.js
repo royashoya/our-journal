@@ -356,11 +356,37 @@ async function fill(el, b, title) {
       await img.decode().catch(() => {});
       box.replaceWith(img);
     } else if (b.type === "photos") {
-      const wrap = document.createElement("div"), n = b.items.length;
-      wrap.innerHTML = `<div class="shots"></div><p class="cap">1 of ${n}</p>`;
+      const wrap = document.createElement("div"), n = b.items.length, love = b.motion === "romantic";
+      // A gallery marked romantic: each photo settles in softly and drifts, hearts rise as it arrives,
+      // the count is a row of hearts, and a tap on a photo sends hearts out from the finger.
+      wrap.innerHTML = love
+        ? `<div class="shots love"></div><p class="cap beats" role="img" aria-label="Photo 1 of ${n}">${`<svg viewBox="0 0 24 24" aria-hidden="true">${HEART}</svg>`.repeat(n)}</p>`
+        : `<div class="shots"></div><p class="cap">1 of ${n}</p>`;
       const shots = wrap.firstChild, count = wrap.lastChild;
-      for (const item of b.items) { const img = new Image(); img.alt = ""; img.src = await store.url(item); shots.appendChild(img); }
-      shots.onscroll = () => count.textContent = `${Math.min(n, Math.round(shots.scrollLeft / shots.clientWidth) + 1)} of ${n}`;
+      for (const item of b.items) {
+        const img = new Image(); img.alt = ""; img.src = await store.url(item);
+        if (!love) { shots.appendChild(img); continue; }
+        const shot = document.createElement("span"); shot.className = "shot"; shot.appendChild(img); shots.appendChild(shot);
+      }
+      const at = () => Math.max(0, Math.min(n - 1, Math.round(shots.scrollLeft / shots.clientWidth)));
+      if (!love) shots.onscroll = () => count.textContent = `${at() + 1} of ${n}`;
+      else {
+        let cur = -1;
+        const land = (k, quietly) => {
+          if (k === cur) return;
+          cur = k;
+          [...shots.children].forEach((s, j) => s.classList.toggle("on", j === k));
+          [...count.children].forEach((s, j) => { s.classList.toggle("past", j < k); s.classList.toggle("on", j === k); });
+          count.setAttribute("aria-label", `Photo ${k + 1} of ${n}`);
+          if (quietly) return;
+          hearts(k === n - 1 ? 14 : 6);
+          const r = count.children[k].getBoundingClientRect();
+          pop(r.left + r.width / 2, r.top + r.height / 2, 4, 22);
+        };
+        shots.onscroll = () => land(at());
+        shots.onclick = ev => { pop(ev.clientX, ev.clientY, 9, 70); buzz(15); };
+        land(0, true);
+      }
       box.replaceWith(wrap);
     } else if (b.type === "video") {
       const v = document.createElement("video");
