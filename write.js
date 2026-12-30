@@ -18,9 +18,15 @@ export const whenLine = (d, done) => !d.date ? "" : opens(d) > Date.now()
   ? `Sealed until ${c.longDate(d.date)}${c.atTime(d)}, East Africa Time.`
   : done ? "Ciku can open it now." : "Ciku can open it as soon as it is published.";
 
-export async function open(which, ctx, sub) {
+export async function open(which, ctx, sub, id) {
   c = ctx;
   if (which === "writer" || !c.token()) return signIn();
+  c.store.setWriter(async name => (await call("/links", { names: [name] })).urls[name]);
+  if (sub === "manage") {
+    const m = await import("./manage.js" + new URL(import.meta.url).search);
+    m.use(c, { call, send, hex, b64, composer });
+    return m.open(id);
+  }
   if (sub === "upload") return form();
   if (sub === "new" || sub === "ready" || sub === "letter") return (await composer()).open(sub);
   home();
@@ -38,10 +44,14 @@ async function home() {
       <p class="status">This tab shows on this phone only.</p>
     </div>
     <div class="gs"><div class="gutter-label" aria-hidden="true">New</div><div class="col">
-      <a class="act" href="#/write/new"><span>${draft ? "Continue your draft" : "Write an entry"}</span><span aria-hidden="true">→</span></a>
+      <a class="act" href="#/write/new"><span>${draft ? (draft.editing ? "Continue editing" : "Continue your draft") : "Write an entry"}</span><span aria-hidden="true">→</span></a>
       <p class="empty">${draft ? `“${c.esc(draft.title.trim() || "Untitled")}” is saved on this phone, unpublished.` : "A letter, a moment, a note, a prayer, gratitude or a memory, in your own words."}</p>
       <a class="act" href="#/write/upload"><span>Upload finished content</span><span aria-hidden="true">→</span></a>
       <p class="empty">A finished video, photos, a recording, a PDF or a page.</p>
+    </div></div>
+    <div class="gs"><div class="gutter-label" aria-hidden="true">Published</div><div class="col">
+      <a class="act" href="#/write/manage"><span>Manage entries</span><span aria-hidden="true">→</span></a>
+      <p class="empty">Edit, reschedule or delete what is in the journal, and download a copy of everything.</p>
     </div></div>`;
   c.show("write");
 }
@@ -229,7 +239,7 @@ async function prepare() {
   if (paras.length) blocks.push({ type: "text", paras });
   const label = { photo: "moment", video: "video", audio: "voice", pdf: "pdf", html: "page" }[kind];
   const entry = { date: draft.date, ...(draft.time ? { time: draft.time } : {}), kind: label, title: draft.title.trim(),
-                  summary: paras.join(" ").slice(0, 120), blocks };
+                  summary: paras.join(" ").slice(0, 120), made: "upload", blocks };
   return { entry, parts };
 }
 
@@ -242,7 +252,7 @@ function show(ready) {
 }
 // The controls publishing drives: on the preview page, or wherever else it is started from.
 export const previewUI = () => ({ go: c.$("pvGo"), back: c.$("pvBack"), label: c.$("pvLabel"), note: c.$("pvNote"), bar: c.$("pvProg") });
-export async function publish({ entry, parts }, id, ui, after) {
+export async function publish({ entry, parts, kept = [] }, id, ui, after) {
   const btn = ui.go, note = ui.note, bar = ui.bar;
   if (btn.disabled) return;
   const say = (text, bad) => { note.className = "empty" + (bad ? " bad" : ""); note.textContent = text; };
@@ -266,7 +276,7 @@ export async function publish({ entry, parts }, id, ui, after) {
       done += f.bytes.length;
     }
     say("Adding it to the journal…");
-    await call("/entry", { id, date: entry.date, ...(entry.time ? { time: entry.time } : {}), meta, file: page.name, media: locked.map(f => f.name) });
+    await call("/entry", { id, date: entry.date, ...(entry.time ? { time: entry.time } : {}), meta, file: page.name, media: [...locked.map(f => f.name), ...kept] });
     await c.store.refresh().catch(() => {});
     published(id, entry, await after());
   } catch (e) {

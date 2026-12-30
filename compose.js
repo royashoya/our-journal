@@ -73,12 +73,36 @@ export async function open(sub) {
   editor();
 }
 
+// Opens a published entry for editing. It becomes the draft, under its own id, so publishing replaces it.
+// Refused (false) while another draft holds unpublished writing: that is never overwritten.
+export async function edit(e, id) {
+  await load();
+  if (draft && hasWriting(draft) && draft.id !== id) return false;
+  const have = (m, name) => ({ kept: true, file: m.file, mime: m.mime, name, size: 0 });
+  const d = fresh();
+  Object.assign(d, { id, editing: true, date: e.date, time: e.time || "", kind: e.kind, title: e.title });
+  if (e.pages) {
+    const last = e.pages[e.pages.length - 1];
+    d.blocks = [];
+    d.letter = { pages: e.pages.map(p => ({ icon: p.icon || "", title: p.title || "", words: p.paras.map(s => s.join(" ")).join("\n"), alone: !!p.lines })),
+                 sign: last.sign || "", kiss: last.kiss || "", portrait: e.portrait ? have(e.portrait, "The video already in the letter") : null };
+  } else d.blocks = e.blocks.map(b =>
+      b.type === "text" ? { type: "text", words: b.paras.join("\n") }
+    : b.type === "lines" ? { type: "lines", words: b.lines.join("\n") }
+    : b.type === "quote" ? { type: "quote", words: b.text, ref: b.ref || "" }
+    : MEDIA[b.type] ? { type: b.type, words: "", file: have(b, `The ${BLOCKS[b.type].toLowerCase()} already in the entry`), caption: b.caption || b.title || "" }
+    : { type: b.type, words: b.text });
+  draft = d;
+  await save();
+  return true;
+}
+
 /* ---------- The editor ---------- */
 const acts = (n, i) => `<span class="bk-acts">` +
   `<button type="button" data-do="up"${i === 0 ? " disabled" : ""}>Up</button>` +
   `<button type="button" data-do="down"${i === n - 1 ? " disabled" : ""}>Down</button>` +
   `<button type="button" data-do="del">Remove</button></span>`;
-const fileRow = f => f ? `<div class="frow"><b>${c.esc(f.name)}</b><span>${size(f.size)}</span></div>` : "";
+const fileRow = f => f ? `<div class="frow"><b>${c.esc(f.name)}</b><span>${f.kept ? "kept" : size(f.size)}</span></div>` : "";
 
 function blockHTML(b, i, n) {
   const name = BLOCKS[b.type], id = "eB" + i;
@@ -128,7 +152,7 @@ function body() {
       <p class="hint">With the country code, digits only. It is locked inside the letter.</p>
       <label class="act" for="ePortrait"><span>${L.portrait ? "Choose a different video" : "Add a looping video above the pages"}</span><span aria-hidden="true">→</span></label>
       <input class="vh" id="ePortrait" type="file" accept="video/*">
-      <div id="ePortraitRow">${L.portrait ? `<div class="frow"><b>${c.esc(L.portrait.name)}</b><span>${size(L.portrait.size)}</span><button type="button" id="ePortraitOff">Remove</button></div>` : ""}</div>
+      <div id="ePortraitRow">${L.portrait ? `<div class="frow"><b>${c.esc(L.portrait.name)}</b><span>${L.portrait.kept ? "kept" : size(L.portrait.size)}</span><button type="button" id="ePortraitOff">Remove</button></div>` : ""}</div>
     </div></div>`;
 }
 
@@ -138,7 +162,7 @@ function editor() {
     <div class="page-head">
       <div class="hero" aria-hidden="true">${c.pad(p.d)}</div>
       <p class="eyebrow">Write</p>
-      <h1>New entry</h1>
+      <h1>${draft.editing ? "Edit entry" : "New entry"}</h1>
       <p class="status" id="eSaved" role="status">${canSave ? "Saved on this phone as you write." : "This browser cannot save drafts. Keep this page open until you publish."}</p>
     </div>
     <form class="wform" id="eForm" autocomplete="off" novalidate>
@@ -159,7 +183,7 @@ function editor() {
       <div class="gs"><div class="gutter-label" aria-hidden="true"></div><div class="col"><p class="gate-msg" id="eMsg" role="status"></p></div></div>
       <button class="cta" id="eGo" type="submit"><span>Preview</span><span aria-hidden="true">→</span></button>
       <div class="gs"><div class="gutter-label" aria-hidden="true">Draft</div><div class="col">
-        <button class="act" id="eDrop" type="button"><span>Discard this draft</span><span aria-hidden="true">×</span></button>
+        <button class="act" id="eDrop" type="button"><span>${draft.editing ? "Discard these changes" : "Discard this draft"}</span><span aria-hidden="true">×</span></button>
       </div></div>
     </form>`;
   c.show("write");
@@ -222,7 +246,7 @@ function editor() {
   });
   $("eDrop").onclick = async e => {
     const b = e.currentTarget;
-    if (hasWriting(draft) && b.dataset.sure !== "1") { b.dataset.sure = "1"; b.firstChild.textContent = "Tap again to discard everything written here"; return; }
+    if (hasWriting(draft) && b.dataset.sure !== "1") { b.dataset.sure = "1"; b.firstChild.textContent = draft.editing ? "Tap again to drop these changes. The entry stays as it is." : "Tap again to discard everything written here"; return; }
     clearTimeout(timer); timer = 0; draft = null; ready = null;
     try { await tx("readwrite", s => s.delete("write")); } catch (x) {}
     location.hash = "#/write";
@@ -257,8 +281,9 @@ function check() {
   return lost ? `Choose the ${BLOCKS[lost.type].toLowerCase()} for “${lost.caption.trim()}”, or remove that block.` : "";
 }
 async function prepare() {
-  const parts = [];
+  const parts = [], kept = [];
   const keep = async (file, kind) => {
+    if (file.kept) { kept.push(file.file); return { file: file.file, mime: file.mime }; }      // already in the journal: nothing to upload
     const got = kind === "photo" ? await photo(file) : { bytes: await file.arrayBuffer(), mime: file.type || (kind === "video" ? "video/mp4" : "audio/mpeg") };
     const part = { ...got, name: hex(12) + ".sealed" };
     parts.push(part); c.store.hold(part.name, part.bytes);
@@ -273,7 +298,7 @@ async function prepare() {
     const last = pages[pages.length - 1];
     if (L.sign.trim()) { last.sign = L.sign.trim(); if (/^\+?\d{8,15}$/.test(L.kiss)) last.kiss = L.kiss.replace("+", ""); }
     last.hearts = true;
-    return { entry: { ...base, summary: "A private letter from Roy", ...(L.portrait ? { portrait: await keep(L.portrait, "video") } : {}), pages }, parts };
+    return { entry: { ...base, summary: "A private letter from Roy", made: "composer", ...(L.portrait ? { portrait: await keep(L.portrait, "video") } : {}), pages }, parts, kept };
   }
   const blocks = [];
   for (const b of draft.blocks.filter(b => !blank(b))) {
@@ -284,7 +309,7 @@ async function prepare() {
     else blocks.push({ type: b.type, ...(await keep(b.file, b.type)), ...(b.caption.trim() ? { [b.type === "audio" ? "title" : "caption"]: b.caption.trim() } : {}) });
   }
   const first = draft.blocks.find(b => (b.type === "text" || b.type === "quote" || b.type === "lines") && b.words.trim());
-  return { entry: { ...base, summary: first ? split(first.words).join(" ").slice(0, 120) : "", blocks }, parts };
+  return { entry: { ...base, summary: first ? split(first.words).join(" ").slice(0, 120) : "", made: "composer", blocks }, parts, kept };
 }
 // Once it is in the journal, the draft has done its work.
 async function finished() {

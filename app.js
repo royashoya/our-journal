@@ -30,7 +30,7 @@ const kindLabel = e => KINDS[e.kind] || "Entry";
 /* ===================== Storage: fetch, decrypt, remember the key ===================== */
 const store = (() => {
   const KEY = "journal.key.v1";
-  let meta, key, index, api = "", write = "", asked = 0;
+  let meta, key, index, api = "", write = "", asked = 0, viaWriter = null;
   const cache = new Map();
   const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
   const toB64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
@@ -44,7 +44,10 @@ const store = (() => {
   };
   async function open(name) {
     // The gatekeeper answers with a short-lived link to the locked file, or refuses.
-    const r = await fetch(api ? (await ask("/file/" + name)).url : "data/" + name);
+    let r;
+    if (!api) r = await fetch("data/" + name);
+    else try { r = await fetch((await ask("/file/" + name)).url); }
+    catch (e) { if (!viaWriter) throw e; r = await fetch(await viaWriter(name)); }      // the writer may read what is still sealed
     if (!r.ok) throw new Error("missing " + name);
     return unseal(await r.arrayBuffer());
   }
@@ -78,6 +81,8 @@ const store = (() => {
     get remote() { return !!api; },
     get write() { return api ? write : ""; },          // where the writer's side lives, if there is one
     refresh: () => load(),
+    unseal: buf => unseal(buf),
+    setWriter(fn) { viaWriter = fn; },
     // Locks bytes the way the reader unlocks them: 12 bytes of iv, then the rest.
     async seal(bytes) {
       const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -131,12 +136,12 @@ async function route() {
   await store.due();
   letter.leave();
   document.body.style.overflow = "";
-  const [a, b] = location.hash.replace(/^#\/?/, "").split("/");
+  const [a, b, c] = location.hash.replace(/^#\/?/, "").split("/");
   if (a === "e" && b) return showEntry(b);
   if (a === "entries") return showList();
   if (a === "write" || a === "writer") {
     if (!store.write) { location.hash = "#/"; return; }
-    return (await import("./write.js" + new URL(import.meta.url).search)).open(a, writing, b);      // same fingerprint as this file
+    return (await import("./write.js" + new URL(import.meta.url).search)).open(a, writing, b, c);      // same fingerprint as this file
   }
   const ym = a === "m" && /^\d{4}-\d{2}$/.test(b || "") ? b.split("-").map(Number) : [now.getFullYear(), now.getMonth() + 1];
   showHome(ym[0], ym[1]);
