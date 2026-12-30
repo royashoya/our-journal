@@ -144,8 +144,32 @@ const writerToken = () => { try { return localStorage.getItem(WRITER) || ""; } c
 // Which of the two is signed in on this phone, and the name of the other one.
 const writerWho = () => { try { return localStorage.getItem(WHO) === "ciku" ? "ciku" : "roy"; } catch (e) { return "roy"; } };
 const signOut = () => { try { localStorage.removeItem(WRITER); localStorage.removeItem(WHO); } catch (e) {} };
+// Who an entry is from, and the mark it carries. Entries from before there were two writers are Roy's.
+const MARK = { roy: "ロイ", ciku: "シク" };
+const authorOf = e => e.by === "ciku" ? "ciku" : "roy";
+const byMark = e => `<i class="by" role="img" aria-label="From ${PEOPLE[authorOf(e)]}.">${MARK[authorOf(e)]}</i>`;
+// What has been opened on this phone. The first time, everything already open counts as opened,
+// so the journal does not greet anyone with a page of old entries marked new.
+const SEEN = "journal.seen.v1";
+const seen = (() => {
+  let set = null;
+  const save = () => { try { localStorage.setItem(SEEN, JSON.stringify([...set].slice(-2000))); } catch (e) {} };
+  const load = () => {
+    if (set) return set;
+    try { const raw = localStorage.getItem(SEEN); if (raw) set = new Set(JSON.parse(raw)); } catch (e) {}
+    if (!set) { set = new Set(store.entries.filter(e => !isSealed(e)).map(e => e.id)); save(); }
+    return set;
+  };
+  return { has: id => load().has(id), add(id) { if (!load().has(id)) { set.add(id); save(); } } };
+})();
+// New: open, not yet opened on this phone, and not this phone's own writer's entry.
+function isNew(e) {
+  if (isSealed(e)) return false;
+  if (writerToken() && authorOf(e) === writerWho()) { seen.add(e.id); return false; }
+  return !seen.has(e.id);
+}
 // A signed-in phone's reading is logged by name, and not at all for its own entries: the writer's side decides.
-function noteRead(id, done) { if (id) store.read(id, done, writerToken()); }
+function noteRead(id, done) { if (!id) return; seen.add(id); store.read(id, done, writerToken()); }
 function show(id) {
   for (const s of SCREENS) $(s).hidden = s !== id;
   const el = $(id);
@@ -174,10 +198,10 @@ async function route() {
 }
 
 function row(e) {
-  const p = parse(e.date), sealed = isSealed(e);
-  return `<a class="row" href="#/e/${e.id}"><span class="n">${p.d}</span><span class="t">` +
+  const p = parse(e.date), sealed = isSealed(e), fresh = isNew(e);
+  return `<a class="row${fresh ? " unread" : ""}" href="#/e/${e.id}"><span class="n">${p.d}</span><span class="t">` +
     `<b>${sealed ? "A sealed entry" : esc(e.title)}</b>` +
-    `<span>${sealed ? `Opens ${p.wd} ${p.d} ${MONTHS[p.m - 1]}${atTime(e)}` : `${kindLabel(e)} · ${p.wd}`}</span></span>` +
+    `<span>${byMark(e)}${fresh ? `<em class="new">New</em>` : ""}${sealed ? `Opens ${p.wd} ${p.d} ${MONTHS[p.m - 1]}${atTime(e)}` : `${kindLabel(e)} · ${p.wd}`}</span></span>` +
     `<span class="go" aria-hidden="true">→</span></a>`;
 }
 const entryCount = n => n === 0 ? "No entries yet" : n === 1 ? "1 entry" : `${n} entries`;
@@ -195,19 +219,20 @@ function showHome(y, m) {
   for (let i = 0; i < lead; i++) cells += blank();
   for (let d = 1; d <= days; d++) {
     const list = byDay[d], date = `${ym}-${pad(d)}`;
-    const cls = "day" + (list ? " has" : "") + (list && list.every(isSealed) ? " sealed" : "") + (date === today ? " today" : "");
+    const fresh = !!list && list.some(isNew);
+    const cls = "day" + (list ? " has" : "") + (list && list.every(isSealed) ? " sealed" : "") + (fresh ? " unread" : "") + (date === today ? " today" : "");
     if (!list) { cells += `<span class="${cls}" style="--n:${n++}"${date === today ? ' aria-label="Today, ' + d + '"' : ""}>${d}<i></i></span>`; continue; }
-    const label = `${d} ${MONTHS[m - 1]}${date === today ? ", today" : ""}: ${list.every(isSealed) ? "a sealed entry" : list.map(e => e.title).join("; ")}`;
-    cells += `<a class="${cls}" style="--n:${n++}" href="#/e/${list[0].id}" aria-label="${esc(label)}">${d}<i></i></a>`;
+    const label = `${d} ${MONTHS[m - 1]}${date === today ? ", today" : ""}${fresh ? ", new" : ""}: ${list.every(isSealed) ? "a sealed entry" : list.map(e => e.title).join("; ")}`;
+    cells += `<a class="${cls}" style="--n:${n++}" href="#/e/${(list.find(isNew) || list[0]).id}" aria-label="${esc(label)}">${d}<i></i></a>`;
   }
   while (n % 7) cells += blank();
-  const sealedCount = inMonth.filter(isSealed).length;
+  const sealedCount = inMonth.filter(isSealed).length, newCount = inMonth.filter(isNew).length;
   $("home").innerHTML = `
     <div class="page-head">
       <div class="hero" aria-hidden="true">${pad(m)}</div>
       <p class="eyebrow">Roy &amp; Ciku</p>
       <h1>${MONTHS[m - 1]}</h1>
-      <p class="status">${entryCount(inMonth.length)}${sealedCount ? `, ${sealedCount} sealed` : ""}</p>
+      <p class="status">${entryCount(inMonth.length)}${sealedCount ? `, ${sealedCount} sealed` : ""}${newCount ? `, ${newCount} new` : ""}</p>
     </div>
     <div class="monthnav">
       <a href="#/m/${prev[0]}-${pad(prev[1])}"><b aria-hidden="true">‹</b>${MONTHS[prev[1] - 1]}</a>
@@ -377,7 +402,7 @@ async function showEntry(id) {
   if (!meta) { location.hash = "#/"; return; }
   const p = parse(meta.date), back = `<div class="ebar"><a class="backrow" href="#/m/${meta.date.slice(0, 7)}"><b aria-hidden="true">‹</b>${MONTHS[p.m - 1]}</a></div>`;
   const head = (kind, title) => `<div class="ehead"><div class="ghost-day" aria-hidden="true">${pad(p.d)}</div>` +
-    `<p class="eyebrow">${kind}</p><p class="date">${longDate(meta.date)}</p><h1>${title}</h1></div>`;
+    `<p class="eyebrow">${kind}</p><p class="date">${longDate(meta.date)} · from ${PEOPLE[authorOf(meta)]}</p><h1>${title}</h1></div>`;
   const all = store.entries, at = all.indexOf(meta), older = all[at - 1], newer = all[at + 1];
   const link = (e, word) => e ? `<a class="${word.toLowerCase()}" href="#/e/${e.id}">${word}<b>${isSealed(e) ? "A sealed entry" : esc(e.title)}</b></a>` : "";
   const nav = `<div class="enav">${link(older, "Earlier")}${link(newer, "Later")}</div>`;
@@ -537,7 +562,7 @@ const letter = (() => {
     infinity: P("M7 8.5a3.5 3.5 0 1 0 0 7c2 0 3.5-1.7 5-3.5s3-3.5 5-3.5a3.5 3.5 0 1 1 0 7c-2 0-3.5-1.7-5-3.5S9 8.5 7 8.5z")
   };
   const EASE = "cubic-bezier(.6,0,.2,1)";
-  let pages = [], page = 0, turning = false, active = false, endTimer, trickle, run = 0, asked = {}, entryId = "";
+  let pages = [], page = 0, turning = false, active = false, endTimer, trickle, run = 0, asked = {}, entryId = "", author = "Roy";
   const TILT = [-2.5, 1.8, -1.2, 3, -3.2, 2.2, -1.8, 1.2, 2.8];
 
   // Between a page's paragraphs: names shown one at a time, a stack of photos, or a question to tap.
@@ -713,7 +738,7 @@ const letter = (() => {
       html += `<div class="sign"><svg role="img" aria-label="${esc(p.sign)}" style="animation-delay:${t.v}ms"><text x="0" y="24">${esc(p.sign)}</text></svg></div>`;
       t.v += 2300;
       if (p.kiss) html += `<a class="kiss rv" style="animation-delay:${t.v}ms" id="kiss" target="_blank" rel="noopener" href="https://wa.me/${encodeURIComponent(p.kiss)}">` +
-        `<svg class="beat" viewBox="0 0 24 24" aria-hidden="true">${HEART}</svg>Send Roy a kiss</a>`;
+        `<svg class="beat" viewBox="0 0 24 24" aria-hidden="true">${HEART}</svg>Send ${author} a kiss</a>`;
     }
     card.className = "card" + (p.lines ? " lines" : "");
     card.innerHTML = html;
@@ -864,6 +889,7 @@ const letter = (() => {
     show(e, meta) {
       active = true; run++;
       pages = e.pages; page = 0; turning = false; asked = {}; holdUntil = 0; entryId = meta.id || "";
+      author = PEOPLE[meta.id ? authorOf(meta) : writerWho()];      // a preview has no id yet: it is the writer's own
       $("coverEyebrow").textContent = e.summary || "A private letter";
       $("coverTitle").textContent = e.title;
       $("coverBack").href = meta.back || `#/m/${meta.date.slice(0, 7)}`;      // a writer's preview goes back to publishing
