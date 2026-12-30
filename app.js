@@ -449,9 +449,9 @@ async function showEntry(id) {
   const p = parse(meta.date), back = `<div class="ebar"><a class="backrow" href="#/m/${meta.date.slice(0, 7)}"><b aria-hidden="true">‹</b>${MONTHS[p.m - 1]}</a></div>`;
   const head = (kind, title) => `<div class="ehead"><div class="ghost-day" aria-hidden="true">${pad(p.d)}</div>` +
     `<p class="eyebrow">${kind}</p><p class="date">${longDate(meta.date)} · from ${PEOPLE[authorOf(meta)]}</p><h1>${title}</h1></div>`;
-  const all = store.entries, at = all.indexOf(meta), older = all[at - 1], newer = all[at + 1];
+  const all = store.entries, at = all.indexOf(meta), older = all[at - 1], later = all[at + 1];
   const link = (e, word) => e ? `<a class="${word.toLowerCase()}" href="#/e/${e.id}">${word}<b>${isSealed(e) ? "A sealed entry" : esc(e.title)}</b></a>` : "";
-  const nav = `<div class="enav">${link(older, "Earlier")}${link(newer, "Later")}</div>`;
+  const nav = `<div class="enav">${link(older, "Earlier")}${link(later, "Later")}</div>`;
 
   clearInterval(opening);
   if (isSealed(meta)) {
@@ -467,7 +467,16 @@ async function showEntry(id) {
     }, 5000);
     return show("entry");
   }
-  const e = await store.entry(meta);
+  let e;
+  try { e = await store.entry(meta); }
+  catch (err) {            // the entry did not arrive: say so, where the screen used to stay empty
+    $("entry").innerHTML = back + head(kindLabel(meta), esc(meta.title)) +
+      `<p class="sealed-note">This entry did not load.<span>Check the connection, then try again.</span></p>` +
+      `<button class="cta" id="again" type="button"><span>Try again</span><span aria-hidden="true">→</span></button>` + nav;
+    show("entry");
+    $("again").onclick = async () => { await store.due(); try { await store.refresh(); } catch (x) {} route(); };
+    return;
+  }
   if (e.pages) return letter.show(e, meta);
   if (e.book) return book.show(e, meta);
   if (!e.blocks) {          // a kind of entry this copy of the journal does not know yet
