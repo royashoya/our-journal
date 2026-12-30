@@ -480,3 +480,10 @@ select.fi { background-image: linear-gradient(45deg, transparent 50%, var(--sub)
 .row.unread .n { color: var(--accent); font-weight: 700; }
 .day.unread i { width: 7px; height: 7px; background: var(--accent); box-shadow: none; }
 .day.today.unread i { background: var(--on-accent); }
+/* ---------- A quiet letter, and lines shown a tap at a time ---------- */
+#cover.quiet #open .heart, .music[hidden] { display: none; }
+.reveal { position: relative; z-index: 1; margin: 4px 0 20px; }
+.reveal-said span { display: block; font: 700 22px/1.4 var(--mincho); margin-bottom: 14px; }
+.reveal-said span.new { animation: revIn .6s cubic-bezier(.2,.7,.2,1) both; }
+@keyframes revIn { from { opacity: 0; transform: translateY(10px); } }
+.card.holding .after { display: none; }

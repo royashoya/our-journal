@@ -562,10 +562,11 @@ const letter = (() => {
     infinity: P("M7 8.5a3.5 3.5 0 1 0 0 7c2 0 3.5-1.7 5-3.5s3-3.5 5-3.5a3.5 3.5 0 1 1 0 7c-2 0-3.5-1.7-5-3.5S9 8.5 7 8.5z")
   };
   const EASE = "cubic-bezier(.6,0,.2,1)";
-  let pages = [], page = 0, turning = false, active = false, endTimer, trickle, run = 0, asked = {}, entryId = "", author = "Roy";
+  let pages = [], page = 0, turning = false, active = false, endTimer, trickle, run = 0, asked = {}, entryId = "", author = "Roy", quiet = false;
   const TILT = [-2.5, 1.8, -1.2, 3, -3.2, 2.2, -1.8, 1.2, 2.8];
 
-  // Between a page's paragraphs: names shown one at a time, a stack of photos, or a question to tap.
+  // Between a page's paragraphs: names shown one at a time, a stack of photos, a question to tap,
+  // or lines that are shown one at a time as she taps.
   function widget(w, t) {
     const at = `style="animation-delay:${t.v}ms"`;
     if (w.names) {
@@ -579,6 +580,11 @@ const letter = (() => {
         `<div class="deck-nav"><button type="button" id="deckPrev" aria-label="Previous photo">‹</button><span id="deckCount" aria-live="polite"></span>` +
         `<button type="button" id="deckNext" aria-label="Next photo">→</button></div>` +
         `<p class="deck-hint">Swipe a photo aside. Tap it to turn it over.</p></div>`;
+    }
+    if (w.reveal) {
+      t.v += 900;
+      return `<div class="reveal rv" ${at}><div class="reveal-said" id="revSaid" aria-live="polite"></div>` +
+        `<button class="ask-btn" id="askBtn" type="button"><span></span><span id="askCount"></span></button></div>`;
     }
     if (w.ask) {
       t.v += 900;
@@ -673,15 +679,17 @@ const letter = (() => {
 
   // A question marked "must" holds the page until every answer has been given and the last one has had its moment.
   let holdUntil = 0;
+  // So do lines shown a tap at a time: the page holds until the last of them has been read.
+  const gate = () => { const p = pages[page]; return p && p.paras.find(x => (x.ask && x.ask.must) || x.reveal); };
   function held() {
-    const p = pages[page], w = p && p.paras.find(x => x.ask && x.ask.must);
-    return !!w && ((asked[page] || 0) < w.ask.answers.length || Date.now() < holdUntil);
+    const w = gate();
+    return !!w && ((asked[page] || 0) < (w.ask ? w.ask.answers : w.reveal).length || Date.now() < holdUntil);
   }
   function nav() {
     const lock = held();
     $("next").classList.toggle("locked", lock);
     $("next").setAttribute("aria-disabled", lock);
-    $("nextLabel").textContent = lock ? "Tap the question" : page === pages.length - 1 ? "Close letter" : "Continue";
+    $("nextLabel").textContent = lock ? (gate().reveal ? "Tap to read on" : "Tap the question") : page === pages.length - 1 ? "Close letter" : "Continue";
   }
   function nudge() {
     const b = $("askBtn");
@@ -690,6 +698,22 @@ const letter = (() => {
     b.scrollIntoView({ block: "center", behavior: reduced ? "auto" : "smooth" });
     b.classList.remove("nudge"); void b.offsetWidth; b.classList.add("nudge");
     buzz([12, 40, 12]);
+  }
+
+  // Lines she brings up one at a time. What follows them on the page waits until the last is showing.
+  function reveal(lines) {
+    const btn = $("askBtn"), said = $("revSaid"), total = lines.length, at = page;
+    const draw = fresh => {
+      const k = asked[at] || 0;
+      said.innerHTML = lines.slice(0, k).map((l, i) => `<span${fresh && i === k - 1 ? ' class="new"' : ""}>${esc(l)}</span>`).join("");
+      $("askCount").textContent = `${k} of ${total}`;
+      btn.firstChild.textContent = k ? "And the next" : "Show the first";
+      btn.hidden = k >= total;
+      $("card").classList.toggle("holding", k < total);
+      nav();
+    };
+    btn.onclick = () => { asked[at] = (asked[at] || 0) + 1; buzz(12); draw(true); };
+    draw(false);
   }
 
   // A question she taps. Each tap is answered; the last answer takes the whole screen.
@@ -728,17 +752,18 @@ const letter = (() => {
     let html = `<div class="ghost" aria-hidden="true" style="--from:${dir >= 0 ? 46 : -46}px">${pad(page + 1)}</div>`;
     if (p.icon && ICONS[p.icon]) html += `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICONS[p.icon]}</svg>`;
     if (p.title) { html += `<h2>${words(p.title, t, 120)}</h2>`; t.v += 250; }
+    let after = false;
     p.paras.forEach((para, k) => {
-      if (!Array.isArray(para)) { html += widget(para, t); return; }
+      if (!Array.isArray(para)) { html += widget(para, t); after = after || !!para.reveal; return; }
       if (p.lines) t.v = 500 + k * 1700;          // each line alone, on the icon's beat
-      html += "<p>" + para.map(s => { const h = words(s, t, p.lines ? 130 : 95); t.v += p.lines ? 0 : 320; return h; }).join(" ") + "</p>";
+      html += (after ? '<p class="after">' : "<p>") + para.map(s => { const h = words(s, t, p.lines ? 130 : 95); t.v += p.lines ? 0 : 320; return h; }).join(" ") + "</p>";
       t.v += 380;
     });
     if (p.sign) {
       html += `<div class="sign"><svg role="img" aria-label="${esc(p.sign)}" style="animation-delay:${t.v}ms"><text x="0" y="24">${esc(p.sign)}</text></svg></div>`;
       t.v += 2300;
       if (p.kiss) html += `<a class="kiss rv" style="animation-delay:${t.v}ms" id="kiss" target="_blank" rel="noopener" href="https://wa.me/${encodeURIComponent(p.kiss)}">` +
-        `<svg class="beat" viewBox="0 0 24 24" aria-hidden="true">${HEART}</svg>Send ${author} a kiss</a>`;
+        (quiet ? `Talk to ${author}<span aria-hidden="true">↗</span></a>` : `<svg class="beat" viewBox="0 0 24 24" aria-hidden="true">${HEART}</svg>Send ${author} a kiss</a>`);
     }
     card.className = "card" + (p.lines ? " lines" : "");
     card.innerHTML = html;
@@ -752,13 +777,13 @@ const letter = (() => {
     $("back").disabled = page === 0;
     const last = page === pages.length - 1;
     if (last) noteRead(entryId, true);
-    $("nextGlyph").innerHTML = last ? `<svg viewBox="0 0 24 24">${HEART}</svg>` : "→";
+    $("nextGlyph").innerHTML = last ? (quiet ? "×" : `<svg viewBox="0 0 24 24">${HEART}</svg>`) : "→";
     nav();
     window.scrollTo(0, 0);
     if (p.hearts) endTimer = setTimeout(() => { hearts(30, true); buzz([15, 70, 15, 70, 30]); }, reduced ? 0 : t.v - 900);
-    for (const w of p.paras) { if (w.photos) deck(w.photos); if (w.ask) ask(w.ask); }
+    for (const w of p.paras) { if (w.photos) deck(w.photos); if (w.ask) ask(w.ask); if (w.reveal) reveal(w.reveal); }
     const kiss = $("kiss");
-    if (kiss) kiss.onclick = () => {
+    if (kiss && !quiet) kiss.onclick = () => {
       const r = kiss.getBoundingClientRect();
       kiss.classList.remove("sent"); void kiss.offsetWidth; kiss.classList.add("sent");
       pop(r.left + 26, r.top + r.height / 2, 16, 70);
@@ -821,9 +846,9 @@ const letter = (() => {
     const mine = run;
     fullScreen(true); buzz(30);
     noteRead(entryId);
-    music.start();
+    if (!quiet) music.start();
     $("env").classList.add("opening");
-    hearts(10);
+    if (!quiet) hearts(10);
     await wait(1750);
     if (mine !== run) return;
     page = 0;
@@ -890,6 +915,11 @@ const letter = (() => {
       active = true; run++;
       pages = e.pages; page = 0; turning = false; asked = {}; holdUntil = 0; entryId = meta.id || "";
       author = PEOPLE[meta.id ? authorOf(meta) : writerWho()];      // a preview has no id yet: it is the writer's own
+      // A quiet letter: no music, no hearts, and plainer words on the envelope.
+      quiet = !!e.quiet;
+      $("cover").classList.toggle("quiet", quiet); $("music").hidden = quiet;
+      document.querySelector("#cover .only").textContent = e.coverLine || (quiet ? "A letter for you." : "For your eyes only, my love.");
+      $("open").firstElementChild.textContent = quiet ? "Open the letter" : "Open my love letter";
       $("coverEyebrow").textContent = e.summary || "A private letter";
       $("coverTitle").textContent = e.title;
       $("coverBack").href = meta.back || `#/m/${meta.date.slice(0, 7)}`;      // a writer's preview goes back to publishing
@@ -904,7 +934,7 @@ const letter = (() => {
         .catch(() => { $("portraitRow").hidden = true; });
       show("cover");
       clearInterval(trickle);
-      trickle = setInterval(() => { if (!document.hidden) hearts(1); }, 1500);
+      if (!quiet) trickle = setInterval(() => { if (!document.hidden) hearts(1); }, 1500);
     },
     leave() {
       if (!active) return;
