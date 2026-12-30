@@ -16,10 +16,11 @@ export const size = n => n < 1048576 ? `${Math.max(1, Math.round(n / 1024))} KB`
 const opens = d => Date.parse(`${d.date}T${d.time || "00:00"}:00${ZONE}`);
 export const whenLine = (d, done) => !d.date ? "" : opens(d) > Date.now()
   ? `Sealed until ${c.longDate(d.date)}${c.atTime(d)}, East Africa Time.`
-  : done ? "Ciku can open it now." : "Ciku can open it as soon as it is published.";
+  : done ? `${c.them()} can open it now.` : `${c.them()} can open it as soon as it is published.`;
 
 export async function open(which, ctx, sub, id) {
   c = ctx;
+  if (which === "writer" && sub === "join") return joinForm();
   if (which === "writer" || !c.token()) return signIn();
   c.store.setWriter(async name => (await call("/links", { names: [name] })).urls[name]);
   if (sub === "manage") {
@@ -37,11 +38,15 @@ const composer = async () => { const m = await import("./compose.js" + new URL(i
 /* ---------- Where writing starts ---------- */
 async function home() {
   const draft = await (await composer()).saved();
+  // Who this phone is signed in as comes from the writer's side, not from what the phone remembers.
+  let state = null;
+  try { state = await call("/check"); localStorage.setItem(c.WHO, state.who); }
+  catch (e) { if (e.message === "writer") return signIn(); }
   c.$("write").innerHTML = `
     <div class="page-head">
       <p class="eyebrow">Roy &amp; Ciku</p>
       <h1>Write</h1>
-      <p class="status">This tab shows on this phone only.</p>
+      <p class="status">Signed in as ${c.me()}. This tab shows on this phone only.</p>
     </div>
     <div class="gs"><div class="gutter-label" aria-hidden="true">New</div><div class="col">
       <a class="act" href="#/write/new"><span>${draft ? (draft.editing ? "Continue editing" : "Continue your draft") : "Write an entry"}</span><span aria-hidden="true">→</span></a>
@@ -51,15 +56,55 @@ async function home() {
     </div></div>
     <div class="gs"><div class="gutter-label" aria-hidden="true">Published</div><div class="col">
       <a class="act" href="#/write/manage"><span>Manage entries</span><span aria-hidden="true">→</span></a>
-      <p class="empty">Edit, reschedule or delete what is in the journal, and download a copy of everything.</p>
-    </div></div>`;
+      <p class="empty">Edit, reschedule or delete what you have written, see when it was read, and download a copy of everything.</p>
+    </div></div>
+    ${state && state.ciku ? `<div class="gs"><div class="gutter-label" aria-hidden="true">Ciku</div><div class="col" id="wCiku"></div></div>` : ""}`;
   c.show("write");
+  if (state && state.ciku) inviting(state.ciku);
+}
+
+/* ---------- Roy invites Ciku to write ---------- */
+const stamp = ms => { const d = new Date(ms + 3 * 3600e3), h = d.getUTCHours();
+  return `${d.getUTCDate()} ${["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"][d.getUTCMonth()]}, ${h % 12 || 12}:${c.pad(d.getUTCMinutes())} ${h < 12 ? "am" : "pm"}`; };
+// Eight characters with nothing that reads two ways: no I, L, O, 0 or 1.
+function newCode() {
+  const letters = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; let out = "";
+  while (out.length < 8) { const [b] = crypto.getRandomValues(new Uint8Array(1)); if (b < 248) out += letters[b % 31]; }
+  return out;
+}
+function inviting(ciku, code) {
+  const box = c.$("wCiku");
+  if (!box) return;
+  box.innerHTML = (code
+      ? `<p class="fl">One-time code</p><p class="code" id="wCode">${code.slice(0, 4)}-${code.slice(4)}</p>
+         <p class="empty">Give Ciku this code. On her phone she opens Entries, then Writer sign-in, then “I have an invite code”, and chooses her own passphrase. It works once, until ${stamp(ciku.invite)}, and is shown only now.</p>`
+      : ciku.invite ? `<p class="empty">An invite is waiting for Ciku until ${stamp(ciku.invite)}. The code was shown when it was made; if it is lost, make a new one.</p>`
+      : ciku.joined ? `<p class="empty">Ciku has her own sign-in, since ${stamp(ciku.since).split(",")[0]}. Her entries are hers to manage, and what she seals stays sealed from you until its moment.</p>`
+      : `<p class="empty">Ciku can read the journal but not write in it yet. An invite gives her a sign-in of her own, with a passphrase only she knows.</p>`) +
+    `<button class="act" id="wInvite" type="button"><span>${code || ciku.invite ? "Make a new code" : ciku.joined ? "Let Ciku choose a new passphrase" : "Invite Ciku to write"}</span><span aria-hidden="true">→</span></button>` +
+    (ciku.joined && !ciku.invite ? `<p class="empty">For when she has forgotten hers. Makes a one-time code; her entries stay hers.</p>` : "") +
+    (ciku.invite ? `<button class="act" id="wUninvite" type="button"><span>Withdraw the invite</span><span aria-hidden="true">×</span></button>` : "") +
+    `<p class="gate-msg" id="wCikuMsg" role="status"></p>`;
+  const trouble = e => { c.$("wCikuMsg").className = "gate-msg bad"; c.$("wCikuMsg").textContent = e.message === "writer" ? "You have been signed out as the writer. Sign in again." : "That did not go through. Check the connection and try again."; };
+  c.$("wInvite").onclick = async ev => {
+    const b = ev.currentTarget; if (b.disabled) return; b.disabled = true;
+    try {
+      const fresh = newCode(), digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(fresh)));
+      const { expires } = await call("/invite", { hash: [...digest].map(x => x.toString(16).padStart(2, "0")).join("") });
+      inviting({ ...ciku, invite: expires }, fresh);
+    } catch (e) { b.disabled = false; trouble(e); }
+  };
+  if (c.$("wUninvite")) c.$("wUninvite").onclick = async ev => {
+    const b = ev.currentTarget; if (b.disabled) return; b.disabled = true;
+    try { await call("/invite", { cancel: true }); const { invite, ...rest } = ciku; inviting(rest); }
+    catch (e) { b.disabled = false; trouble(e); }
+  };
 }
 
 /* ---------- Talking to the writer's side ---------- */
 async function call(path, body) {
   const r = await fetch(c.store.write + path, { method: "POST", headers: { authorization: "Bearer " + c.token(), "content-type": "application/json" }, body: JSON.stringify(body || {}) });
-  if (r.status === 401) { try { localStorage.removeItem(c.WRITER); } catch (e) {} throw new Error("writer"); }
+  if (r.status === 401) { c.signOut(); throw new Error("writer"); }
   if (!r.ok) throw new Error(((await r.json().catch(() => ({}))).error) || "failed");
   return r.json();
 }
@@ -80,7 +125,7 @@ function signIn() {
     <div class="page-head">
       <p class="eyebrow">Roy &amp; Ciku</p>
       <h1>Writer</h1>
-      <p class="status">Only the writer can add to the journal.</p>
+      <p class="status">Only Roy and Ciku can add to the journal, each with a passphrase of their own.</p>
     </div>
     <form class="wform" id="wSign" autocomplete="off">
       <div class="gs"><div class="gutter-label" aria-hidden="true">Sign in</div><div class="col">
@@ -89,7 +134,11 @@ function signIn() {
         <p class="gate-msg" id="wMsg" role="status"></p>
       </div></div>
       <button class="cta" id="wIn" type="submit"><span>Sign in</span><span aria-hidden="true">→</span></button>
-    </form>`;
+    </form>
+    <div class="gs"><div class="gutter-label" aria-hidden="true">New here</div><div class="col">
+      <a class="act" href="#/writer/join"><span>I have an invite code</span><span aria-hidden="true">→</span></a>
+      <p class="empty">A one-time code from Roy lets you choose your own passphrase.</p>
+    </div></div>`;
   c.show("write");
   c.$("wSign").onsubmit = async ev => {
     ev.preventDefault();
@@ -104,16 +153,73 @@ function signIn() {
       const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(pass), "PBKDF2", false, ["deriveBits"]);
       const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt: Uint8Array.from(atob(salt), ch => ch.charCodeAt(0)), iterations: iter, hash: "SHA-256" }, material, 256);
       localStorage.setItem(c.WRITER, b64(new Uint8Array(bits)));
-      await call("/check");
+      localStorage.setItem(c.WHO, (await call("/check")).who);
       c.$("wPass").value = "";
       if (location.hash === "#/write") home(); else location.hash = "#/write";
     } catch (e) {
-      try { localStorage.removeItem(c.WRITER); } catch (x) {}
+      c.signOut();
       msg.className = "gate-msg bad";
       msg.textContent = e.message === "writer" ? "That passphrase is not right. Try again."
         : e.message === "unset" ? "No writer passphrase has been set yet."
         : "The journal could not be reached. Check the connection and try again.";
     } finally { btn.disabled = false; btn.firstChild.textContent = "Sign in"; }
+  };
+}
+
+/* ---------- Ciku's first sign-in: an invite code for a passphrase of her own ---------- */
+const MIN_PASS = 10;
+function joinForm() {
+  c.$("write").innerHTML = `
+    <div class="page-head">
+      <p class="eyebrow">Roy &amp; Ciku</p>
+      <h1>Your own sign-in</h1>
+      <p class="status">The code works once. The passphrase is yours alone.</p>
+    </div>
+    <form class="wform" id="jForm" autocomplete="off" novalidate>
+      <div class="gs"><div class="gutter-label" aria-hidden="true">Invite</div><div class="col">
+        <label class="fl" for="jCode">One-time code from Roy</label>
+        <input class="fi" id="jCode" type="text" maxlength="12" autocapitalize="characters" autocorrect="off" spellcheck="false" autocomplete="off">
+      </div></div>
+      <div class="gs"><div class="gutter-label" aria-hidden="true">Passphrase</div><div class="col">
+        <label class="fl" for="jPass">Choose a passphrase <span>(${MIN_PASS} characters or more)</span></label>
+        <input class="fi" id="jPass" type="password" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false">
+        <label class="fl" for="jAgain">Type it again</label>
+        <input class="fi" id="jAgain" type="password" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="jMsg">
+        <p class="empty">Something only you know, and not the journal's passcode. It is never sent or stored anywhere as you typed it, so nobody can look it up for you: if it is forgotten, Roy makes a new code.</p>
+        <p class="gate-msg" id="jMsg" role="status"></p>
+      </div></div>
+      <button class="cta" id="jGo" type="submit"><span>Create my sign-in</span><span aria-hidden="true">→</span></button>
+    </form>
+    <div class="gs"><div class="gutter-label" aria-hidden="true"></div><div class="col">
+      <a class="act" href="#/writer"><span>Back to sign-in</span><span aria-hidden="true">→</span></a>
+    </div></div>`;
+  c.show("write");
+  const $ = c.$, say = (t, bad) => { $("jMsg").className = "gate-msg" + (bad ? " bad" : ""); $("jMsg").textContent = t; };
+  $("jForm").oninput = () => { for (const id of ["jCode", "jPass", "jAgain"]) $(id).classList.toggle("has", !!$(id).value); say(""); };
+  $("jForm").onsubmit = async ev => {
+    ev.preventDefault();
+    const btn = $("jGo"), code = $("jCode").value.trim(), pass = $("jPass").value.trim();
+    if (btn.disabled) return;
+    if (code.replace(/[^a-z0-9]/gi, "").length < 8) return say("Enter the eight-character code Roy gave you.", true);
+    if (pass.length < MIN_PASS) return say(`Choose a passphrase of ${MIN_PASS} characters or more.`, true);
+    if (pass !== $("jAgain").value.trim()) return say("The two passphrases do not match.", true);
+    btn.disabled = true; btn.firstChild.textContent = "Creating…"; say("");
+    try {
+      const s = await fetch(c.store.write + "/salt", { cache: "no-store" });
+      if (!s.ok) throw new Error("failed");
+      const { salt, iter } = await s.json();
+      const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(pass), "PBKDF2", false, ["deriveBits"]);
+      const token = b64(new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", salt: Uint8Array.from(atob(salt), ch => ch.charCodeAt(0)), iterations: iter, hash: "SHA-256" }, material, 256)));
+      const r = await fetch(c.store.write + "/join", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, token }) });
+      if (!r.ok) throw new Error(r.status === 401 ? "invite" : ((await r.json().catch(() => ({}))).error) || "failed");
+      localStorage.setItem(c.WRITER, token); localStorage.setItem(c.WHO, (await r.json()).who);
+      $("jPass").value = $("jAgain").value = "";
+      location.hash = "#/write";
+    } catch (e) {
+      say(e.message === "invite" ? "That code is not right, or it is no longer good. Ask Roy for a new one."
+        : e.message === "same" ? "Choose a different passphrase."
+        : "The journal could not be reached. Check the connection and try again.", true);
+    } finally { btn.disabled = false; btn.firstChild.textContent = "Create my sign-in"; }
   };
 }
 
@@ -191,7 +297,7 @@ function form() {
     e.target.value = "";
     files();
     const heavy = draft.files.find(f => f.size > BIG);
-    say(problem || (heavy ? `${heavy.name} is ${size(heavy.size)}. It will take a while to upload, and for Ciku to open on mobile data.` : ""), !!problem);
+    say(problem || (heavy ? `${heavy.name} is ${size(heavy.size)}. It will take a while to upload, and for ${c.them()} to open on mobile data.` : ""), !!problem);
   };
   $("wFiles").onclick = e => { const b = e.target.closest("button"); if (b) { draft.files.splice(+b.dataset.i, 1); files(); say(""); } };
   $("wForm").onsubmit = async ev => {
@@ -248,7 +354,7 @@ function show(ready) {
   const { entry } = ready;
   c.preview({ date: entry.date, time: entry.time, kind: entry.kind }, entry,
     { back: form, go: () => publish(ready, draft.id, previewUI(), () => { draft = blank(); return { label: "Upload another", go: form }; }),
-      note: "This is how Ciku will see it. " + whenLine(draft) });
+      note: `This is how ${c.them()} will see it. ` + whenLine(draft) });
 }
 // The controls publishing drives: on the preview page, or wherever else it is started from.
 export const previewUI = () => ({ go: c.$("pvGo"), back: c.$("pvBack"), label: c.$("pvLabel"), note: c.$("pvNote"), bar: c.$("pvProg") });

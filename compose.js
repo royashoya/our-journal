@@ -147,7 +147,7 @@ function body() {
     <div class="gs"><div class="gutter-label" aria-hidden="true">Ending</div><div class="col">
       <label class="fl" for="eSign">Sign-off, on the last page</label>
       <input class="fi" id="eSign" type="text" maxlength="80" value="${c.esc(L.sign)}">
-      <label class="fl" for="eKiss">WhatsApp number for “Send Roy a kiss” <span>(optional)</span></label>
+      <label class="fl" for="eKiss">WhatsApp number for “Send ${c.me()} a kiss” <span>(optional)</span></label>
       <input class="fi" id="eKiss" type="tel" inputmode="tel" maxlength="20" value="${c.esc(L.kiss)}">
       <p class="hint">With the country code, digits only. It is locked inside the letter.</p>
       <label class="act" for="ePortrait"><span>${L.portrait ? "Choose a different video" : "Add a looping video above the pages"}</span><span aria-hidden="true">→</span></label>
@@ -263,7 +263,7 @@ function editor() {
       const made = await prepare();
       if (draft.kind === "letter") { ready = made; location.hash = "#/write/ready"; }
       else c.preview({ date: made.entry.date, time: made.entry.time, kind: made.entry.kind }, made.entry,
-        { back: editor, go: () => publish(made, draft.id, previewUI(), finished), note: "This is how Ciku will see it. " + whenLine(draft) });
+        { back: editor, go: () => publish(made, draft.id, previewUI(), finished), note: `This is how ${c.them()} will see it. ` + whenLine(draft) });
     } catch (e) { say(e.message === "photo" ? "One of the photos could not be read on this phone." : "A file could not be read. Try choosing it again.", true); }
     finally { btn.disabled = false; btn.firstChild.textContent = "Preview"; }
   };
@@ -298,7 +298,7 @@ async function prepare() {
     const last = pages[pages.length - 1];
     if (L.sign.trim()) { last.sign = L.sign.trim(); if (/^\+?\d{8,15}$/.test(L.kiss)) last.kiss = L.kiss.replace("+", ""); }
     last.hearts = true;
-    return { entry: { ...base, summary: "A private letter from Roy", made: "composer", ...(L.portrait ? { portrait: await keep(L.portrait, "video") } : {}), pages }, parts, kept };
+    return { entry: { ...base, summary: `A private letter from ${c.me()}`, made: "composer", ...(L.portrait ? { portrait: await keep(L.portrait, "video") } : {}), pages }, parts, kept };
   }
   const blocks = [];
   for (const b of draft.blocks.filter(b => !blank(b))) {
@@ -328,7 +328,7 @@ function readyScreen() {
       <p class="status">${e.pages.length === 1 ? "1 page" : e.pages.length + " pages"}${e.portrait ? ", with a video" : ""}</p>
     </div>
     <div class="gs"><div class="gutter-label" aria-hidden="true">Ready</div><div class="col">
-      <a class="act" href="#/write/letter"><span>Read it as Ciku will</span><span aria-hidden="true">→</span></a>
+      <a class="act" href="#/write/letter"><span>Read it as ${c.them()} will</span><span aria-hidden="true">→</span></a>
       <a class="act" id="rBack" href="#/write/new"><span>Edit</span><span aria-hidden="true">→</span></a>
     </div></div>
     <div class="pv">

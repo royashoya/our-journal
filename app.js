@@ -88,13 +88,17 @@ const store = (() => {
     refresh: () => load(),
     unseal: buf => unseal(buf),
     // Tells the gatekeeper an entry was opened, or its last page reached. Once per phone is enough: it keeps the first.
-    async read(id, done) {
+    // A phone signed in as a writer says so through the writer's side instead, which keeps the read by name
+    // and ignores a writer opening their own entry.
+    async read(id, done, token) {
       if (!api || !proof) return;
-      const mark = id + (done ? ":end" : ""); let seen = [];
+      const mark = id + (done ? ":end" : "") + (token ? ":" + token.slice(0, 6) : ""); let seen = [];
       try { seen = JSON.parse(localStorage.getItem(READ) || "[]"); } catch (e) {}
       if (seen.includes(mark)) return;
       try {
-        const r = await fetch(api + "/read", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, proof, ...(done ? { done: true } : {}) }) });
+        const r = token
+          ? await fetch(write + "/read", { method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: JSON.stringify({ id, ...(done ? { done: true } : {}) }) })
+          : await fetch(api + "/read", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, proof, ...(done ? { done: true } : {}) }) });
         if (r.ok) localStorage.setItem(READ, JSON.stringify([...seen, mark].slice(-400)));
       } catch (e) {}
     },
@@ -135,9 +139,13 @@ const store = (() => {
 /* ===================== Screens and routing ===================== */
 const SCREENS = ["gate", "home", "list", "entry", "cover", "letter", "write"];
 const WRITER = "journal.writer.v1";
+const WHO = "journal.who.v1", PEOPLE = { roy: "Roy", ciku: "Ciku" };
 const writerToken = () => { try { return localStorage.getItem(WRITER) || ""; } catch (e) { return ""; } };
-// The writer's own reading is not logged.
-function noteRead(id, done) { if (id && !writerToken()) store.read(id, done); }
+// Which of the two is signed in on this phone, and the name of the other one.
+const writerWho = () => { try { return localStorage.getItem(WHO) === "ciku" ? "ciku" : "roy"; } catch (e) { return "roy"; } };
+const signOut = () => { try { localStorage.removeItem(WRITER); localStorage.removeItem(WHO); } catch (e) {} };
+// A signed-in phone's reading is logged by name, and not at all for its own entries: the writer's side decides.
+function noteRead(id, done) { if (id) store.read(id, done, writerToken()); }
 function show(id) {
   for (const s of SCREENS) $(s).hidden = s !== id;
   const el = $(id);
@@ -253,7 +261,7 @@ function showList() {
       </div>
     </div>`;
   $("lock").onclick = () => store.lock();
-  if ($("writerOut")) $("writerOut").onclick = () => { try { localStorage.removeItem(WRITER); } catch (e) {} showList(); };
+  if ($("writerOut")) $("writerOut").onclick = () => { signOut(); showList(); };
   show("list");
 }
 
@@ -915,7 +923,8 @@ $("gateForm").addEventListener("submit", async e => {
 });
 $("code").addEventListener("input", e => e.target.classList.toggle("has", !!e.target.value));
 
-const writing = { store, $, show, esc, pad, parse, longDate, atTime, preview, letter, WRITER, token: writerToken };
+const writing = { store, $, show, esc, pad, parse, longDate, atTime, preview, letter, WRITER, WHO, PEOPLE, token: writerToken, signOut,
+  who: writerWho, me: () => PEOPLE[writerWho()], them: () => PEOPLE[writerWho() === "roy" ? "ciku" : "roy"] };
 
 /* ===================== Start ===================== */
 document.querySelector(".app").addEventListener("pointerdown", e => {
