@@ -182,7 +182,27 @@ function show(id) {
   window.scrollTo(0, 0);
 }
 
+// A phone can be holding an older copy of these pages: a page left open never reloads itself, and an
+// older copy cannot show a kind of entry made after it. So, at most once a minute, the page asks which
+// version is live and loads it if it is not this one. Never while writing, where a reload could lose words.
+const BUILD = new URL(import.meta.url).searchParams.get("v") || "";
+let versionAsked = 0;
+async function newer() {
+  if (!BUILD || Date.now() - versionAsked < 60000 || /^#\/write/.test(location.hash)) return false;
+  versionAsked = Date.now();
+  try {
+    const html = await (await fetch("index.html?c=" + Date.now(), { cache: "no-store" })).text();
+    const live = (html.match(/app\.js\?v=([a-f0-9]+)/) || [])[1];
+    if (!live || live === BUILD || sessionStorage.getItem("journal.loaded") === live) return false;      // tried once already: do not go round
+    sessionStorage.setItem("journal.loaded", live);
+    location.replace(location.pathname + "?v=" + live + location.hash);
+    return true;
+  } catch (e) { return false; }
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden && $("cover").hidden && $("letter").hidden) newer(); });
+
 async function route() {
+  if (await newer()) return;
   await store.due();
   letter.leave();
   document.body.style.overflow = "";
@@ -424,6 +444,13 @@ async function showEntry(id) {
   const e = await store.entry(meta);
   if (e.pages) return letter.show(e, meta);
   if (e.book) return book.show(e, meta);
+  if (!e.blocks) {          // a kind of entry this copy of the journal does not know yet
+    versionAsked = 0;
+    if (await newer()) return;
+    $("entry").innerHTML = back + head(kindLabel(meta), esc(e.title)) +
+      `<p class="sealed-note">This entry needs the newest version of the journal.<span>Close this page completely, then open the journal again.</span></p>` + nav;
+    return show("entry");
+  }
 
   draw(back + head(kindLabel(meta), esc(e.title)), e, nav);
   noteRead(id);
