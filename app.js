@@ -644,6 +644,16 @@ const letter = (() => {
         `<button type="button" id="deckNext" aria-label="Next photo">→</button></div>` +
         `<p class="deck-hint">Swipe a photo aside. Tap it to turn it over.</p></div>`;
     }
+    if (w.big) {            // one word alone, written out large by hand
+      const h = `<div class="bigword"><svg role="img" aria-label="${esc(w.big)}" style="animation-delay:${t.v}ms"><text x="0" y="86">${esc(w.big)}</text></svg></div>`;
+      t.v += 2800;
+      return h;
+    }
+    if (w.ref) { t.v += 700; return `<p class="ref rv" ${at}><i></i><span>${esc(w.ref)}</span><i></i></p>`; }
+    if (w.picture) {
+      t.v += 900;
+      return `<div class="pic" id="pic" style="aspect-ratio:${w.picture.w}/${w.picture.h}"></div>`;
+    }
     if (w.reveal) {
       t.v += 900;
       return `<div class="reveal rv" ${at}><div class="reveal-said" id="revSaid" aria-live="polite"></div>` +
@@ -764,13 +774,26 @@ const letter = (() => {
   }
 
   // Lines she brings up one at a time. What follows them on the page waits until the last is showing.
-  function reveal(lines) {
+  // A picture shown whole, settling in once it has arrived.
+  function picture(ph) {
+    const box = $("pic"), mine = run, at = page;
+    store.url(ph).then(async url => {
+      if (mine !== run || at !== page) return;
+      const img = new Image(); img.alt = ph.alt || ""; img.draggable = false; img.src = url;
+      await img.decode().catch(() => {});
+      if (mine !== run || at !== page) return;
+      box.appendChild(img);
+    }).catch(() => {});
+  }
+
+  function reveal(lines, w = {}) {
     const btn = $("askBtn"), said = $("revSaid"), total = lines.length, at = page;
     const draw = fresh => {
       const k = asked[at] || 0;
-      said.innerHTML = lines.slice(0, k).map((l, i) => `<span${fresh && i === k - 1 ? ' class="new"' : ""}>${esc(l)}</span>`).join("");
+      said.innerHTML = lines.slice(0, k).map((l, i) => `<span class="${w.heavy ? "heavy" : ""}${fresh && i === k - 1 ? " new" : ""}">${esc(l)}</span>`).join("");
+      if (fresh && k >= total && w.hearts) { hearts(30, true); buzz([15, 70, 15, 70, 30]); }
       $("askCount").textContent = `${k} of ${total}`;
-      btn.firstChild.textContent = k ? "And the next" : "Show the first";
+      btn.firstChild.textContent = w.label || (k ? "And the next" : "Show the first");
       btn.hidden = k >= total;
       $("card").classList.toggle("holding", k < total);
       nav();
@@ -844,7 +867,7 @@ const letter = (() => {
     nav();
     window.scrollTo(0, 0);
     if (p.hearts) endTimer = setTimeout(() => { hearts(30, true); buzz([15, 70, 15, 70, 30]); }, reduced ? 0 : t.v - 900);
-    for (const w of p.paras) { if (w.photos) deck(w.photos); if (w.ask) ask(w.ask); if (w.reveal) reveal(w.reveal); }
+    for (const w of p.paras) { if (w.photos) deck(w.photos); if (w.ask) ask(w.ask); if (w.reveal) reveal(w.reveal, w); if (w.picture) picture(w.picture); }
     const kiss = $("kiss");
     if (kiss && !quiet) kiss.onclick = () => {
       const r = kiss.getBoundingClientRect();
