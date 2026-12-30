@@ -656,6 +656,10 @@ const letter = (() => {
       t.v += 900;
       return `<div class="pic" id="pic" style="aspect-ratio:${w.picture.w}/${w.picture.h}"></div>`;
     }
+    if (w.video) {          // a film with its own sound: the letter's music steps aside while it plays
+      t.v += 900;
+      return `<div class="vid rv" id="vid" ${at.replace('style="', `style="aspect-ratio:${w.video.w}/${w.video.h};`)}>${waiting("Unwrapping…")}</div>`;
+    }
     if (w.frames) {         // photos of one moment, one at a time: by themselves, or a tap at a time
       t.v += 900;
       return `<div class="frames rv" ${at}><div class="frames-box" id="frames" style="aspect-ratio:${w.frames[0].w}/${w.frames[0].h}"></div>` +
@@ -821,6 +825,22 @@ const letter = (() => {
     draw(false);
   }
 
+  function film(w) {
+    const box = $("vid"), mine = run, at = page;
+    const here = () => mine === run && at === page && box.isConnected;
+    if (w.poster) store.url(w.poster).then(url => { if (here() && !box.querySelector("video")) box.style.backgroundImage = `url(${url})`; }).catch(() => {});
+    store.url(w.video).then(url => {
+      if (!here()) return;
+      const v = document.createElement("video");
+      v.playsInline = true; v.controls = true; v.preload = "metadata"; v.src = url;
+      if (box.style.backgroundImage) v.poster = box.style.backgroundImage.slice(5, -2);
+      v.addEventListener("play", () => music.hidden(true));
+      v.addEventListener("pause", () => { if (here()) music.hidden(document.hidden); });
+      v.addEventListener("ended", () => { if (here()) { music.hidden(document.hidden); hearts(24, true); buzz([15, 70, 15, 70, 30]); } });
+      box.innerHTML = ""; box.appendChild(v);
+    }).catch(() => { if (here()) box.innerHTML = waiting("This film did not load. Close the letter and open it again."); });
+  }
+
   // A picture shown whole, settling in once it has arrived.
   function picture(ph) {
     const box = $("pic"), mine = run, at = page;
@@ -914,7 +934,7 @@ const letter = (() => {
     nav();
     window.scrollTo(0, 0);
     if (p.hearts) endTimer = setTimeout(() => { hearts(30, true); buzz([15, 70, 15, 70, 30]); }, reduced ? 0 : t.v - 900);
-    for (const w of p.paras) { if (w.photos) deck(w.photos); if (w.ask) ask(w.ask); if (w.reveal) reveal(w.reveal, w); if (w.picture) picture(w.picture); if (w.frames) frames(w); }
+    for (const w of p.paras) { if (w.photos) deck(w.photos); if (w.ask) ask(w.ask); if (w.reveal) reveal(w.reveal, w); if (w.picture) picture(w.picture); if (w.frames) frames(w); if (w.video) film(w); }
     const kiss = $("kiss");
     if (kiss && !quiet) kiss.onclick = () => {
       const r = kiss.getBoundingClientRect();
