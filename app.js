@@ -645,7 +645,9 @@ const letter = (() => {
         `<p class="deck-hint">Swipe a photo aside. Tap it to turn it over.</p></div>`;
     }
     if (w.big) {            // one word alone, written out large by hand
-      const h = `<div class="bigword"><svg role="img" aria-label="${esc(w.big)}" style="animation-delay:${t.v}ms"><text x="0" y="86">${esc(w.big)}</text></svg></div>`;
+      const wide = Math.max(120, Math.round([...w.big].length * 50.4));          // about what the word takes at this size
+      const h = `<div class="bigword"><svg role="img" aria-label="${esc(w.big)}" viewBox="0 0 ${wide} 112" style="max-width:${wide}px;animation-delay:${t.v}ms">` +
+        `<text x="0" y="86" textLength="${wide - 4}" lengthAdjust="spacingAndGlyphs">${esc(w.big)}</text></svg></div>`;
       t.v += 2800;
       return h;
     }
@@ -653,6 +655,11 @@ const letter = (() => {
     if (w.picture) {
       t.v += 900;
       return `<div class="pic" id="pic" style="aspect-ratio:${w.picture.w}/${w.picture.h}"></div>`;
+    }
+    if (w.frames) {         // photos of one moment, one at a time: by themselves, or a tap at a time
+      t.v += 900;
+      return `<div class="frames rv" ${at}><div class="frames-box" id="frames" style="aspect-ratio:${w.frames[0].w}/${w.frames[0].h}"></div>` +
+        (w.auto ? "" : `<button class="ask-btn" id="askBtn" type="button"><span>${esc(w.label || "Next")}</span><span id="askCount"></span></button>`) + `</div>`;
     }
     if (w.reveal) {
       t.v += 900;
@@ -689,7 +696,7 @@ const letter = (() => {
         const c = cards[i];
         c.style.zIndex = n - k;
         c.classList.toggle("top", k === 0); c.classList.toggle("deep", k > 3);
-        if (k === 0) { c.tabIndex = 0; c.setAttribute("role", "button"); c.setAttribute("aria-label", `Photo ${i + 1} of ${n}. Turn it over to read its story.`); }
+        if (k === 0) { c.tabIndex = 0; c.setAttribute("role", "button"); c.setAttribute("aria-label", `Photo ${i + 1} of ${n}.` + (photos.some(ph => ph.caption) ? " Turn it over to read its story." : "")); }
         else { c.removeAttribute("tabindex"); c.removeAttribute("role"); c.removeAttribute("aria-label"); }
       });
       $("deckCount").textContent = `${order[0] + 1} of ${n}`;
@@ -720,7 +727,9 @@ const letter = (() => {
       await wait(280);
       busy = false; buzz(8);
     }
-    const flip = () => { top().classList.toggle("flip"); buzz(10); };
+    const told = photos.some(ph => ph.caption);          // with nothing written on the backs, the photos do not turn over
+    if (!told) box.parentNode.querySelector(".deck-hint").textContent = "Swipe a photo aside.";
+    const flip = () => { if (!told) return; top().classList.toggle("flip"); buzz(10); };
     let drag = null;
     box.addEventListener("pointerdown", e => {
       if (busy || !e.target.closest(".pc.top")) return;
@@ -753,16 +762,16 @@ const letter = (() => {
   // A question marked "must" holds the page until every answer has been given and the last one has had its moment.
   let holdUntil = 0;
   // So do lines shown a tap at a time: the page holds until the last of them has been read.
-  const gate = () => { const p = pages[page]; return p && p.paras.find(x => (x.ask && x.ask.must) || x.reveal); };
+  const gate = () => { const p = pages[page]; return p && p.paras.find(x => (x.ask && x.ask.must) || x.reveal || (x.frames && x.must)); };
   function held() {
     const w = gate();
-    return !!w && ((asked[page] || 0) < (w.ask ? w.ask.answers : w.reveal).length || Date.now() < holdUntil);
+    return !!w && ((asked[page] || 0) < (w.ask ? w.ask.answers.length : w.reveal ? w.reveal.length : w.frames.length - 1) || Date.now() < holdUntil);
   }
   function nav() {
     const lock = held();
     $("next").classList.toggle("locked", lock);
     $("next").setAttribute("aria-disabled", lock);
-    $("nextLabel").textContent = lock ? (gate().reveal ? "Tap to read on" : "Tap the question") : page === pages.length - 1 ? "Close letter" : "Continue";
+    $("nextLabel").textContent = lock ? (gate().reveal ? "Tap to read on" : gate().frames ? "Tap the photo" : "Tap the question") : page === pages.length - 1 ? "Close letter" : "Continue";
   }
   function nudge() {
     const b = $("askBtn");
@@ -774,6 +783,44 @@ const letter = (() => {
   }
 
   // Lines she brings up one at a time. What follows them on the page waits until the last is showing.
+  // Photos of one moment. With "auto" they follow each other by themselves; otherwise each tap brings the next,
+  // and with "must" the page holds until the last one is showing.
+  function frames(w) {
+    const box = $("frames"), list = w.frames, n = list.length, mine = run, at = page, btn = w.auto ? null : $("askBtn"), imgs = [];
+    let cur = 0;
+    const want = () => w.auto ? cur : Math.min(n - 1, asked[at] || 0);
+    const showAt = k => imgs.forEach((im, i) => im && im.classList.toggle("on", i === k));
+    list.forEach((ph, i) => store.url(ph).then(async url => {
+      if (mine !== run || at !== page) return;
+      const img = new Image(); img.alt = ""; img.draggable = false; img.src = url;
+      await img.decode().catch(() => {});
+      if (mine !== run || at !== page) return;
+      imgs[i] = img; box.appendChild(img);
+      void img.offsetWidth;
+      if (i === want()) img.classList.add("on");
+    }).catch(() => {}));
+    if (w.auto) {
+      const timer = setInterval(() => {
+        if (mine !== run || at !== page || !$("frames")) return clearInterval(timer);
+        if (document.hidden) return;
+        cur = (cur + 1) % n; showAt(cur);
+      }, w.auto);
+      return;
+    }
+    const draw = fresh => {
+      const k = want();
+      showAt(k);
+      $("askCount").textContent = `${k + 1} of ${n}`;
+      btn.hidden = k >= n - 1;
+      if (fresh) { const r = box.getBoundingClientRect(); pop(r.left + r.width / 2, r.top + r.height * .3, 6, 60); }
+      if (fresh && k >= n - 1 && w.hearts) { hearts(30, true); buzz([15, 70, 15, 70, 30]); }
+      nav();
+    };
+    btn.onclick = () => { asked[at] = Math.min(n - 1, (asked[at] || 0) + 1); buzz(12); draw(true); };
+    box.onclick = () => { if (!btn.hidden) btn.click(); };
+    draw(false);
+  }
+
   // A picture shown whole, settling in once it has arrived.
   function picture(ph) {
     const box = $("pic"), mine = run, at = page;
@@ -867,7 +914,7 @@ const letter = (() => {
     nav();
     window.scrollTo(0, 0);
     if (p.hearts) endTimer = setTimeout(() => { hearts(30, true); buzz([15, 70, 15, 70, 30]); }, reduced ? 0 : t.v - 900);
-    for (const w of p.paras) { if (w.photos) deck(w.photos); if (w.ask) ask(w.ask); if (w.reveal) reveal(w.reveal, w); if (w.picture) picture(w.picture); }
+    for (const w of p.paras) { if (w.photos) deck(w.photos); if (w.ask) ask(w.ask); if (w.reveal) reveal(w.reveal, w); if (w.picture) picture(w.picture); if (w.frames) frames(w); }
     const kiss = $("kiss");
     if (kiss && !quiet) kiss.onclick = () => {
       const r = kiss.getBoundingClientRect();
