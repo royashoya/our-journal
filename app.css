@@ -545,3 +545,6 @@ select.fi { background-image: linear-gradient(45deg, transparent 50%, var(--sub)
 .vid .waiting { position: absolute; inset: auto 0 0 0; min-height: 40px; background: rgba(0,0,0,.45); color: #fff; }
 .card .sign, .card .kiss { transition: opacity .8s ease; }
 .card.holding .sign, .card.holding .kiss { opacity: 0; pointer-events: none; }
+/* ---------- Someone else's reel, played by Instagram ---------- */
+.blk.embed iframe { display: block; width: 100%; height: 650px; border: 0; background: var(--surface); }
+.blk.embed .cta { margin-top: 14px; text-decoration: none; }

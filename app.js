@@ -333,6 +333,15 @@ function blockHTML(b, i) {
     case "audio": return `<div class="blk" data-i="${i}">${waiting("Unwrapping…")}</div>`;
     case "pdf": return `<div class="blk pdf" data-i="${i}">${waiting("Opening the pages…")}</div>`;
     case "html": return `<div class="blk html" data-i="${i}">${waiting("Opening the page…")}</div>`;
+    case "embed": {
+      // Someone else's reel or post, played by Instagram's own player. Nothing of it is copied here,
+      // and Instagram is not told which page it is shown on.
+      if (!/^https:\/\/www\.instagram\.com\/(reel|p)\/[\w-]+\/$/.test(b.url || "")) return "";
+      return `<div class="blk media embed"><iframe src="${b.url}embed/" title="A reel on Instagram${b.by ? " by " + esc(b.by) : ""}" loading="lazy" referrerpolicy="no-referrer" ` +
+        `sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-presentation" allowfullscreen></iframe>` +
+        `<p class="cap">${b.by ? "A reel by " + esc(b.by) + " on Instagram. " : ""}It plays from Instagram.</p>` +
+        `<a class="cta" href="${b.url}" target="_blank" rel="noopener noreferrer"><span>Watch on Instagram</span><span aria-hidden="true">↗</span></a></div>`;
+    }
     default: return "";
   }
 }
