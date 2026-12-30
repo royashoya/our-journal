@@ -13,10 +13,13 @@ const text = buf => new TextDecoder().decode(buf), bytesOf = s => new TextEncode
 const KIND = { letter: "Letter", moment: "Moment", note: "Note", prayer: "Prayer", gratitude: "Gratitude", memory: "Memory", video: "Video", voice: "Voice note", pdf: "PDF", page: "Page" };
 const day = ms => { const d = new Date(ms + 3 * 3600e3); return `${d.getUTCDate()} ${["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"][d.getUTCMonth()]}`; };
 
+// "30 December, 7:42 am", in East Africa Time.
+const when = ms => { const d = new Date(ms + 3 * 3600e3), h = d.getUTCHours(); return `${day(ms)}, ${h % 12 || 12}:${c.pad(d.getUTCMinutes())} ${h < 12 ? "am" : "pm"}`; };
+const readLine = e => { const r = all.reads[e.id]; return r ? `Read ${when(r.opened)}` : "Not read yet"; };
 async function load() {
   const got = await call("/all");
   const open = async e => ({ ...e, ...JSON.parse(text(await c.store.unseal(Uint8Array.from(atob(e.meta), ch => ch.charCodeAt(0)).buffer))) });
-  all = { entries: await Promise.all(got.entries.map(open)), bin: await Promise.all(got.bin.map(open)), days: got.days };
+  all = { entries: await Promise.all(got.entries.map(open)), bin: await Promise.all(got.bin.map(open)), days: got.days, reads: got.reads || {} };
 }
 // A locked file, fetched through the writer's side and unlocked here.
 async function fetchFiles(names, each) {
@@ -49,7 +52,7 @@ function trouble() {
 function list() {
   const now = Date.now(), items = [...all.entries].reverse();
   const row = e => { const p = c.parse(e.date); return `<a class="row" href="#/write/manage/${e.id}"><span class="n">${p.d}</span><span class="t"><b>${c.esc(e.title)}</b>` +
-    `<span>${KIND[e.kind] || "Entry"} · ${e.opens > now ? `sealed until ${day(e.opens)}${c.atTime(e)}` : `${day(e.opens)} ${p.y}`}</span></span><span class="go" aria-hidden="true">→</span></a>`; };
+    `<span>${KIND[e.kind] || "Entry"} · ${e.opens > now ? `sealed until ${day(e.opens)}${c.atTime(e)}` : readLine(e)}</span></span><span class="go" aria-hidden="true">→</span></a>`; };
   const binRow = e => `<div class="binrow"><span class="t"><b>${c.esc(e.title)}</b><span>${c.esc(c.longDate(e.date))}. Removed for good on ${day(e.binned + all.days * 86400e3)}.</span></span>` +
     `<button type="button" data-back="${e.id}">Put back</button></div>`;
   c.$("write").innerHTML = `
@@ -94,6 +97,11 @@ function detail(item) {
       <h1>${c.esc(item.title)}</h1>
       <p class="status">${sealed ? `Sealed until ${c.longDate(item.date)}${c.atTime(item)}` : "Ciku can open it"}</p>
     </div>
+    ${sealed ? "" : `<div class="gs"><div class="gutter-label" aria-hidden="true">Read</div><div class="col" id="mRead">${(r =>
+      !r ? `<p class="empty">Not read yet.</p>`
+         : `<p class="readline"><b>First opened</b>${when(r.opened)}</p>` +
+           (item.kind !== "letter" ? "" : r.finished ? `<p class="readline"><b>Reached the last page</b>${when(r.finished)}</p>` : `<p class="empty">The last page has not been reached yet.</p>`) +
+           `<p class="empty">East Africa Time. Your own reading on a phone signed in as the writer is not counted.</p>`)(all.reads[item.id])}</div></div>`}
     <form class="wform" id="mForm" autocomplete="off" novalidate>
       <div class="gs"><div class="gutter-label" aria-hidden="true">Details</div><div class="col">
         <label class="fl" for="mTitle">Title</label>

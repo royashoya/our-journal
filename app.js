@@ -30,7 +30,8 @@ const kindLabel = e => KINDS[e.kind] || "Entry";
 /* ===================== Storage: fetch, decrypt, remember the key ===================== */
 const store = (() => {
   const KEY = "journal.key.v1";
-  let meta, key, index, api = "", write = "", asked = 0, viaWriter = null;
+  let meta, key, index, api = "", write = "", asked = 0, viaWriter = null, proof = "";
+  const READ = "journal.read.v1";
   const cache = new Map();
   const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
   const toB64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
@@ -60,6 +61,10 @@ const store = (() => {
   }
   async function useKey(raw) {
     key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
+    // What this phone shows the gatekeeper to prove it holds the passcode, without sending the key.
+    const label = new TextEncoder().encode("journal-read"), both = new Uint8Array(raw.byteLength + label.length);
+    both.set(new Uint8Array(raw.buffer || raw)); both.set(label, raw.byteLength);
+    proof = toB64(await crypto.subtle.digest("SHA-256", both));
     if (api) await unseal(b64(meta.check).buffer);      // fails here on a wrong passcode
     await load();                                       // and without the gatekeeper, here
   }
@@ -82,6 +87,17 @@ const store = (() => {
     get write() { return api ? write : ""; },          // where the writer's side lives, if there is one
     refresh: () => load(),
     unseal: buf => unseal(buf),
+    // Tells the gatekeeper an entry was opened, or its last page reached. Once per phone is enough: it keeps the first.
+    async read(id, done) {
+      if (!api || !proof) return;
+      const mark = id + (done ? ":end" : ""); let seen = [];
+      try { seen = JSON.parse(localStorage.getItem(READ) || "[]"); } catch (e) {}
+      if (seen.includes(mark)) return;
+      try {
+        const r = await fetch(api + "/read", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, proof, ...(done ? { done: true } : {}) }) });
+        if (r.ok) localStorage.setItem(READ, JSON.stringify([...seen, mark].slice(-400)));
+      } catch (e) {}
+    },
     setWriter(fn) { viaWriter = fn; },
     // Locks bytes the way the reader unlocks them: 12 bytes of iv, then the rest.
     async seal(bytes) {
@@ -120,6 +136,8 @@ const store = (() => {
 const SCREENS = ["gate", "home", "list", "entry", "cover", "letter", "write"];
 const WRITER = "journal.writer.v1";
 const writerToken = () => { try { return localStorage.getItem(WRITER) || ""; } catch (e) { return ""; } };
+// The writer's own reading is not logged.
+function noteRead(id, done) { if (id && !writerToken()) store.read(id, done); }
 function show(id) {
   for (const s of SCREENS) $(s).hidden = s !== id;
   const el = $(id);
@@ -374,6 +392,7 @@ async function showEntry(id) {
   if (e.pages) return letter.show(e, meta);
 
   draw(back + head(kindLabel(meta), esc(e.title)), e, nav);
+  noteRead(id);
 }
 
 // One entry on the page: whatever goes above it, its blocks, whatever goes below.
@@ -510,7 +529,7 @@ const letter = (() => {
     infinity: P("M7 8.5a3.5 3.5 0 1 0 0 7c2 0 3.5-1.7 5-3.5s3-3.5 5-3.5a3.5 3.5 0 1 1 0 7c-2 0-3.5-1.7-5-3.5S9 8.5 7 8.5z")
   };
   const EASE = "cubic-bezier(.6,0,.2,1)";
-  let pages = [], page = 0, turning = false, active = false, endTimer, trickle, run = 0, asked = {};
+  let pages = [], page = 0, turning = false, active = false, endTimer, trickle, run = 0, asked = {}, entryId = "";
   const TILT = [-2.5, 1.8, -1.2, 3, -3.2, 2.2, -1.8, 1.2, 2.8];
 
   // Between a page's paragraphs: names shown one at a time, a stack of photos, or a question to tap.
@@ -699,6 +718,7 @@ const letter = (() => {
     $("count").textContent = `${page + 1} of ${pages.length}`;
     $("back").disabled = page === 0;
     const last = page === pages.length - 1;
+    if (last) noteRead(entryId, true);
     $("nextGlyph").innerHTML = last ? `<svg viewBox="0 0 24 24">${HEART}</svg>` : "→";
     nav();
     window.scrollTo(0, 0);
@@ -767,6 +787,7 @@ const letter = (() => {
     $("open").disabled = true;
     const mine = run;
     fullScreen(true); buzz(30);
+    noteRead(entryId);
     music.start();
     $("env").classList.add("opening");
     hearts(10);
@@ -834,7 +855,7 @@ const letter = (() => {
     icons: Object.keys(ICONS),
     show(e, meta) {
       active = true; run++;
-      pages = e.pages; page = 0; turning = false; asked = {}; holdUntil = 0;
+      pages = e.pages; page = 0; turning = false; asked = {}; holdUntil = 0; entryId = meta.id || "";
       $("coverEyebrow").textContent = e.summary || "A private letter";
       $("coverTitle").textContent = e.title;
       $("coverBack").href = meta.back || `#/m/${meta.date.slice(0, 7)}`;      // a writer's preview goes back to publishing

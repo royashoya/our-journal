@@ -472,3 +472,5 @@ select.fi { background-image: linear-gradient(45deg, transparent 50%, var(--sub)
 .binrow .t span { font: 400 12px/1.5 var(--ui); color: var(--sub); }
 .binrow button { flex: none; min-height: 44px; padding: 0 12px; border: 1px solid var(--ink); background: none; color: var(--ink); font: 700 12px/1 var(--ui); cursor: pointer; }
 .binrow button:disabled { color: var(--sub); border-color: var(--line); }
+.readline { font: 400 17px/1.5 var(--mincho); margin-bottom: 10px; }
+.readline b { display: block; font: 700 11px/1.6 var(--ui); letter-spacing: .14em; text-transform: uppercase; color: var(--sub); }
