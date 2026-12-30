@@ -423,6 +423,7 @@ async function showEntry(id) {
   }
   const e = await store.entry(meta);
   if (e.pages) return letter.show(e, meta);
+  if (e.book) return book.show(e, meta);
 
   draw(back + head(kindLabel(meta), esc(e.title)), e, nav);
   noteRead(id);
@@ -944,6 +945,94 @@ const letter = (() => {
       document.querySelectorAll(".grow, .yesfill").forEach(g => g.remove());
       $("hearts").innerHTML = "";
       $("env").classList.remove("opening");
+    }
+  };
+})();
+
+/* ===================== A book: finished pages, read one at a time ===================== */
+// The pages are pictures of a document made elsewhere, shown exactly as they were made.
+// The place reached is kept on this phone, so a long letter can be put down and picked up.
+const book = (() => {
+  const PLACE = "journal.place.v1";
+  let pages = [], chapters = [], at = 0, id = "", run = 0, backTo = "#/";
+  const places = () => { try { return JSON.parse(localStorage.getItem(PLACE) || "{}"); } catch (e) { return {}; } };
+  const keep = () => { if (!id) return; try { const p = places(); if (at > 0) p[id] = at; else delete p[id]; localStorage.setItem(PLACE, JSON.stringify(p)); } catch (e) {} };
+  const here = () => !$("entry").hidden && !!$("bkImg");
+  async function turn(n, remember = true) {
+    if (n < 0) return;
+    if (n >= pages.length) { location.hash = backTo; return; }
+    at = n;
+    if (remember) keep();
+    const mine = ++run, img = $("bkImg"), ch = [...chapters].reverse().find(c => c.page - 1 <= at && (!c.to || at <= c.to - 1));      // a chapter may end before the next begins
+    $("bkCount").textContent = `${at + 1} of ${pages.length}`;
+    $("bkWhere").textContent = ch ? ch.title : "";
+    $("bkBar").style.transform = `scaleX(${(at + 1) / pages.length})`;
+    $("bkBack").disabled = at === 0;
+    $("bkNextLabel").textContent = at === pages.length - 1 ? "Close" : "Next";
+    $("bkResume").hidden = true; $("bkMsg").hidden = true;
+    $("bkList").querySelectorAll("button").forEach(b => b.classList.toggle("on", !!ch && +b.dataset.p === ch.page));
+    img.classList.add("turning");
+    try {
+      const url = await store.url(pages[at]);
+      if (mine !== run || !here()) return;
+      img.src = url; img.alt = `Page ${at + 1} of ${pages.length}`;
+      await img.decode().catch(() => {});
+    } catch (e) { if (mine === run && here()) $("bkMsg").hidden = false; return; }
+    if (mine !== run || !here()) return;
+    img.classList.remove("turning");
+    window.scrollTo(0, 0);
+    if (at === pages.length - 1) noteRead(id, true);
+    for (const k of [at + 1, at + 2]) if (pages[k]) store.url(pages[k]).catch(() => {});      // the next pages, ahead of her
+  }
+  document.addEventListener("keydown", e => {
+    if (!here()) return;
+    if (e.key === "ArrowRight") turn(at + 1);
+    if (e.key === "ArrowLeft") turn(at - 1);
+  });
+  return {
+    show(e, meta) {
+      pages = e.book.pages; chapters = e.book.chapters || []; id = meta.id || ""; at = 0; run++;
+      backTo = `#/m/${meta.date.slice(0, 7)}`;
+      const saved = Math.min(places()[id] || 0, pages.length - 1), first = pages[0];
+      $("entry").innerHTML = `<div class="book">
+        <div class="ebar bk-top"><a class="backrow" href="${backTo}"><b aria-hidden="true">‹</b>${MONTHS[parse(meta.date).m - 1]}</a>` +
+          `<button class="bk-ch" id="bkOpen" type="button" aria-expanded="false" aria-controls="bkList">Chapters</button></div>
+        <div class="bk-prog"><i id="bkBar"></i></div>
+        <div class="bk-list" id="bkList" hidden>${[{ title: "Cover", page: 1 }, ...chapters].map(c =>
+          `<button type="button" data-p="${c.page}"><b>${esc(c.title)}</b><span>${c.page}</span></button>`).join("")}</div>
+        <button class="bk-resume" id="bkResume" type="button" hidden><span>Continue from page ${saved + 1}</span><span aria-hidden="true">→</span></button>
+        <div class="bk-page" id="bkPage" style="aspect-ratio:${first.w || 876}/${first.h || 1884}"><img id="bkImg" alt="" draggable="false">` +
+          `<button class="bk-msg" id="bkMsg" type="button" hidden>This page did not load. Tap to try again.</button></div>
+        <div class="bk-nav"><button class="back" id="bkBack" type="button" aria-label="Previous page">‹</button>` +
+          `<span class="count"><span id="bkCount" aria-live="polite"></span><b id="bkWhere"></b></span>` +
+          `<button class="cta" id="bkNext" type="button"><span id="bkNextLabel">Next</span><span aria-hidden="true">→</span></button></div>
+      </div>`;
+      show("entry");
+      $("tabs").hidden = true;
+      const list = $("bkList"), toggle = on => { list.hidden = !on; $("bkOpen").setAttribute("aria-expanded", on); $("bkOpen").textContent = on ? "Close" : "Chapters"; };
+      $("bkOpen").onclick = () => toggle(list.hidden);
+      list.onclick = ev => { const b = ev.target.closest("button"); if (b) { toggle(false); turn(+b.dataset.p - 1); } };
+      $("bkNext").onclick = () => turn(at + 1);
+      $("bkBack").onclick = () => turn(at - 1);
+      $("bkResume").onclick = () => turn(saved);
+      $("bkMsg").onclick = () => turn(at, false);
+      // A tap on the right of the page turns it on, on the left turns it back; so does a sideways swipe.
+      const pg = $("bkPage"); let sx = null, sy = 0, swiped = false;
+      pg.addEventListener("click", ev => {
+        if (swiped) { swiped = false; return; }
+        if (ev.target.closest("#bkMsg")) return;
+        const r = pg.getBoundingClientRect(), x = (ev.clientX - r.left) / r.width;
+        if (x > .62) turn(at + 1); else if (x < .38) turn(at - 1);
+      });
+      pg.addEventListener("touchstart", ev => { sx = ev.touches[0].clientX; sy = ev.touches[0].clientY; swiped = false; }, { passive: true });
+      pg.addEventListener("touchend", ev => {
+        if (sx === null) return;
+        const dx = ev.changedTouches[0].clientX - sx, dy = ev.changedTouches[0].clientY - sy; sx = null;
+        if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) { swiped = true; turn(at + (dx < 0 ? 1 : -1)); }
+      }, { passive: true });
+      noteRead(id);
+      turn(0, false);                     // opening at the cover does not lose the place
+      $("bkResume").hidden = saved < 1;
     }
   };
 })();
